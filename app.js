@@ -24,6 +24,7 @@ const DEFAULT_MODULES=[
   {id:"volumeTickets",name:"Volume tickets par salle",visible:true},
   {id:"arrets",name:"🏥 Agents en arrêt (Maladie/AT)",visible:true},
   {id:"absences",name:"🌴 Congés & absences (7 jours)",visible:true},
+  {id:"integration",name:"🧑‍🎓 Intégration nouveaux agents",visible:true},
   {id:"tickets",name:"Tickets en cours",visible:true},
   {id:"performance",name:"Performance par club",visible:true},
 ];
@@ -220,6 +221,7 @@ function deleteReminder(id){const r=(DATA.reminders||[]).find(x=>x.id===id);DATA
 function checkReminders(){
   checkCalendarAlerts();
   checkAbsencesAlerts();
+  checkIntegrationAlerts();
   checkGoogleReviewsAge();
   const now=new Date();
   (DATA.reminders||[]).forEach(r=>{
@@ -239,6 +241,8 @@ function hydrateData(){
   if(!DATA.absSettings)DATA.absSettings={seuil:2,alertJours:7,recapDest:""};
   if(DATA.modules&&!DATA.modules.some(m=>m.id==="absences")){const i=DATA.modules.findIndex(m=>m.id==="arrets");DATA.modules.splice(i>=0?i+1:DATA.modules.length,0,{id:"absences",name:"🌴 Congés & absences (7 jours)",visible:true})}
   if(!DATA.modules)DATA.modules=JSON.parse(JSON.stringify(DEFAULT_MODULES));
+  if(!DATA.integrations)DATA.integrations=[];
+  if(DATA.modules&&!DATA.modules.some(m=>m.id==="integration")){const i=DATA.modules.findIndex(m=>m.id==="absences");DATA.modules.splice(i>=0?i+1:DATA.modules.length,0,{id:"integration",name:"🧑‍🎓 Intégration nouveaux agents",visible:true})}
   if(!DATA.notifications)DATA.notifications=[];
   if(!DATA.reminders)DATA.reminders=[];
   if(!DATA.changelog)DATA.changelog=[];
@@ -389,6 +393,8 @@ const TABS=[
   {id:"team",label:"Équipe & Salles",icon:"◇"},
   {id:"arrets",label:"Maladie & AT",icon:"🏥"},
   {id:"absences",label:"Congés & Absences",icon:"🌴"},
+  {id:"integration",label:"Intégration",icon:"🧑‍🎓"},
+  {id:"smartsheet",label:"Smartsheet",icon:"📋"},
   {id:"visits",label:"Visites",icon:"◈"},
   {id:"incidents",label:"Incidents",icon:"◆"},
   {id:"tickets",label:"Tickets travaux",icon:"⚙"},
@@ -401,17 +407,27 @@ const TABS=[
   {id:"config",label:"Configuration",icon:"⚙️"},
 ];
 
+// Ordre des onglets personnalisable (réorganisation par l'assistant Claude ou à la main)
+function orderedTabs(){
+  const ord=Array.isArray(DATA.tabOrder)?DATA.tabOrder:[];
+  const pos=id=>{const i=ord.indexOf(id);return i<0?1000+TABS.findIndex(t=>t.id===id):i};
+  return [...TABS].sort((a,b)=>pos(a.id)-pos(b.id));
+}
 function renderTabs(){
   const c=document.getElementById("tabsContainer");
   const activesCount=agentsEnArret().length;
   const urgentReminders=(DATA.reminders||[]).filter(r=>!r.done&&r.priority==="urgent").length;
   const pendingReminders=(DATA.reminders||[]).filter(r=>!r.done).length;
   const unreadNotifs=(DATA.notifications||[]).filter(n=>!n.read).length;
-  c.innerHTML=TABS.map(t=>{
+  c.innerHTML=orderedTabs().map(t=>{
     let badge='';
     if(t.id==="arrets"&&activesCount>0)badge=`<span class="tab-badge">${activesCount}</span>`;
     let absNow=0;try{absNow=absAgentsAujourdhui()}catch(e){}
     if(t.id==="absences"&&absNow>0)badge=`<span class="tab-badge" style="background:#F59E0B">${absNow}</span>`;
+    let integNb=0;try{integNb=integNbAlertes()}catch(e){}
+    let ssNb=0;try{ssNb=(DATA.smartsheet&&DATA.smartsheet.mouvements||[]).filter(m=>!m.lu&&m.agent).length}catch(e){}
+    if(t.id==="smartsheet"&&ssNb>0)badge=`<span class="tab-badge" style="background:#F59E0B">${ssNb}</span>`;
+    if(t.id==="integration"&&integNb>0)badge=`<span class="tab-badge" style="background:#0D9488">${integNb}</span>`;
     if(t.id==="reminders"&&pendingReminders>0)badge=`<span class="tab-badge" style="${urgentReminders>0?'background:#DC2626':''}">${pendingReminders}</span>`;
     const overdueFollowups=getOverdueFollowups().length;
     const newCVs=(DATA.cvs||[]).filter(cv=>cv.status==="nouveau").length;
@@ -608,6 +624,7 @@ function renderModule(id, fTeam, fTk) {
     </div></div>`;
   }
   if(id==="absences"){try{return renderAbsencesModule(dragAttrs)}catch(e){console.error("absences module:",e);return ""}}
+  if(id==="integration"){try{return renderIntegrationModule(dragAttrs)}catch(e){console.error("integration module:",e);return ""}}
   if(id==="arrets"){
     if(arretsActifs.length===0)return `<div class="panel draggable" ${dragAttrs}><div class="panel-drag-handle">⋮⋮</div><div class="panel-header"><span class="panel-title">🏥 Agents en arrêt</span></div><div class="empty-state" style="padding:20px"><div style="font-size:13px;color:#16A34A">✓ Aucun arrêt en cours</div></div></div>`;
     return `<div class="panel draggable" ${dragAttrs}><div class="panel-drag-handle">⋮⋮</div><div class="panel-header"><span class="panel-title">🏥 Agents en arrêt (Maladie / AT)</span><span class="badge" style="background:#FEE2E2;color:#991B1B">${arretsActifs.length} en cours</span></div>
@@ -678,6 +695,10 @@ function renderContent(){
 
     let html=`<div style="background:var(--c-primary-dark);border-radius:14px;padding:20px 24px;margin-bottom:18px;color:#fff"><div style="font-size:13px;opacity:.7;text-transform:capitalize">${jourStr} · ${heureStr}</div><div style="font-size:22px;font-weight:700;margin-top:4px">Bonjour Laurent 👋</div><div style="font-size:13px;opacity:.8;margin-top:4px">${agentsPresentTotal}/${DATA.team.length} agents présents · ${urgentTickets.length} ticket${urgentTickets.length>1?'s':''} prioritaire${urgentTickets.length>1?'s':''} · ${arretsActifs.length} en arrêt · ${absAgentsAujourdhui()} en congé</div></div>`;
 
+    try{if(typeof claudeBriefToday==="function")html+=claudeBriefToday(section)}catch(e){console.error("brief claude:",e)}
+    try{if(typeof ssSignaux==="function"){const sg=ssSignaux();if(sg.length)html+=section("👀","Mouvements & signaux agents à vérifier",sg.length,"#F59E0B",sg.slice(0,8).map(x=>`<div class="panel-row" style="cursor:pointer" onclick="activeTab='smartsheet';render()"><div class="row-left"><div class="dot" style="background:#F59E0B"></div><div><div class="row-name">${x.agent}</div><div class="row-sub">${x.texte}</div></div></div></div>`).join(""))}}catch(e){console.error("signaux:",e)}
+    try{if(typeof _diEtat!=="undefined"&&_diEtat==="a_reautoriser")html+=section("📂","Dossier d'imports en pause",null,"#0D9488",`<div style="padding:10px 20px;font-size:13px">Le navigateur demande de réautoriser l'accès au dossier. <button class="btn-add" onclick="diReautoriser()">🔓 Réautoriser</button></div>`)}catch(e){}
+
     if(remindersToday.length>0){
       html+=section("⏰","Rappels du jour",remindersToday.length,"#DC2626",remindersToday.map(r=>{const overdue=new Date(r.datetime)<now;return `<div class="panel-row"><div class="row-left"><div class="dot" style="background:${overdue?'#DC2626':'#F59E0B'}"></div><div><div class="row-name">${r.title}</div><div class="row-sub">${fmtDate(r.datetime)}${r.club!=="Tous"?' · '+r.club:''}</div></div></div><button class="btn-success" onclick="toggleReminderDone(${r.id})">✓ Fait</button></div>`}).join(""));
     } else {
@@ -693,6 +714,7 @@ function renderContent(){
     }
 
     try{html+=renderAbsencesToday(section)}catch(e){console.error("absences today:",e)}
+    try{html+=renderIntegrationToday(section)}catch(e){console.error("integration today:",e)}
 
     if(visitsToday.length>0||calToday.length>0){
       const items=[...visitsToday.map(v=>`<div class="panel-row"><div class="row-left"><div class="dot" style="background:#FE7F00"></div><div><div class="row-name">Visite · ${v.club}</div><div class="row-sub">${v.type}${v.heureArrivee?' · '+v.heureArrivee:''}</div></div></div></div>`),...calToday.map(e=>`<div class="panel-row"><div class="row-left"><div class="dot" style="background:#3B82F6"></div><div><div class="row-name">${e.title||e.type||'Événement'}</div><div class="row-sub">${e.club||''}</div></div></div></div>`)].join("");
@@ -811,6 +833,14 @@ function renderContent(){
 
   else if(activeTab==="absences"){
     try{area.innerHTML=renderAbsencesTab()}catch(e){throw e}
+  }
+
+  else if(activeTab==="integration"){
+    area.innerHTML=renderIntegrationTab();
+  }
+
+  else if(activeTab==="smartsheet"){
+    area.innerHTML=renderSmartsheetTab();
   }
 
   else if(activeTab==="visits"){
@@ -1804,7 +1834,7 @@ if(!DATA.lastGoogleAutoRefresh)DATA.lastGoogleAutoRefresh="";
           ${sheet.count>20?`<tr><td colspan="${sheet.headers.length+(isTicket?1:0)}" style="text-align:center;color:#9CA3AF;padding:10px">... ${sheet.count-20} lignes restantes</td></tr>`:''}</tbody>
         </table></div></div>`;
     }
-    area.innerHTML=content;
+    area.innerHTML=(typeof diPanneau==="function"?diPanneau():"")+content;
     setTimeout(()=>{const dz=document.getElementById("dropZone");if(!dz)return;dz.addEventListener("dragover",e=>{e.preventDefault();dz.classList.add("dragover")});dz.addEventListener("dragleave",()=>dz.classList.remove("dragover"));dz.addEventListener("drop",e=>{e.preventDefault();dz.classList.remove("dragover");_importSelectedClub='__generic__';if(e.dataTransfer.files.length>0)handleImportFile(e.dataTransfer.files[0])})},100);
   }
 
