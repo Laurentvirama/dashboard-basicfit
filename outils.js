@@ -141,6 +141,7 @@ window.otXurrentImport=function(){
       const exist=new Map((DATA.tickets||[]).map(t=>[otTkKey(t.number),t]));
       const nouveaux=lignes.filter(l=>!exist.has(l.key)&&l.statut!=="termine"),termNeufs=lignes.filter(l=>!exist.has(l.key)&&l.statut==="termine"),maj=lignes.filter(l=>exist.has(l.key)&&exist.get(l.key).status!==l.statut);
       const horsCluster=lignes.filter(l=>!l.club);
+      const freq={};lignes.forEach(l=>{if(l.club)freq[l.club]=(freq[l.club]||0)+1});const majo=Object.keys(freq).length===1?Object.keys(freq)[0]:"";
       window._otTkPending=lignes;
       showModal(`<div class="form-title">📥 Import Xurrent — ${otEsc(f.name)}</div>
         <div style="font-size:13px;line-height:1.7">
@@ -150,6 +151,7 @@ window.otXurrentImport=function(){
           <div>${horsCluster.length?`⚠ <strong>${horsCluster.length}</strong> sans club du cluster reconnu (ils seront importés « Sans club », tu pourras les affecter)<div style="font-size:11px;color:#6B7280">Valeurs lues : ${[...new Set(horsCluster.map(l=>l.site||l.titre.slice(0,40)))].slice(0,5).map(otEsc).join(" · ")}</div>`:"✓ Tous rattachés à un club"}</div>
         </div>
         <div style="font-size:11px;color:#6B7280;margin-top:10px">Colonnes utilisées : n° = ${otEsc(c.num)}${c.titre?" · titre = "+otEsc(c.titre):""}${c.statut?" · statut = "+otEsc(c.statut):""}${c.site?" · club = "+otEsc(c.site):""}${c.cree?" · date = "+otEsc(c.cree):""}</div>
+        ${horsCluster.length?`<div class="form-group" style="margin-top:10px"><label class="form-label">Club de ce fichier (pour les tickets sans club reconnu)</label><select class="form-select" id="otTkClubFichier"><option value="">— les laisser « Sans club » —</option>${clubOpts(majo)}</select><div style="font-size:11px;color:#6B7280;margin-top:3px">Si tu as exporté les demandes d'un seul club, choisis-le : tous ses tickets y seront rattachés.</div></div>`:""}
         <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin-top:10px"><input type="checkbox" id="otTkSansTermines" checked> Ignorer les tickets déjà terminés (historique)</label>
         <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin-top:6px"><input type="checkbox" id="otTkHors" checked> Importer aussi les tickets sans club reconnu</label>
         <div class="form-actions"><button class="form-cancel" onclick="closeModal()">Annuler</button><button class="form-submit" onclick="otXurrentApply()">Importer</button></div>`);
@@ -158,7 +160,7 @@ window.otXurrentImport=function(){
   });
 };
 window.otXurrentApply=function(){
-  const lignes=window._otTkPending||[];const hors=document.getElementById("otTkHors")?.checked;const sansTerm=document.getElementById("otTkSansTermines")?.checked!==false;let ign=0;
+  const lignes=window._otTkPending||[];const hors=document.getElementById("otTkHors")?.checked;const sansTerm=document.getElementById("otTkSansTermines")?.checked!==false;let ign=0;const clubF=document.getElementById("otTkClubFichier")?.value||"";if(clubF)lignes.forEach(l=>{if(!l.club)l.club=clubF});
   if(!DATA.tickets)DATA.tickets=[];
   let n=0,m=0;const changes=[],rouverts=[];
   lignes.forEach(l=>{
