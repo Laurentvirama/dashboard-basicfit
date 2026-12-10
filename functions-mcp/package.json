@@ -1,0 +1,13 @@
+{
+  "name": "dashboard-basicfit-mcp",
+  "description": "Connecteur Claude (MCP) pour le dashboard de cluster",
+  "main": "index.js",
+  "private": true,
+  "engines": { "node": "22" },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "firebase-admin": "^14.6.0",
+    "firebase-functions": "^7.4.0",
+    "zod": "^4.0.0"
+  }
+}
