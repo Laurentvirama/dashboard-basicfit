@@ -190,6 +190,7 @@ window.otRelance=function(id){
   DATA.followups.push({id:Date.now(),ticketId:id,action:"Relance (suivi par club)",contact:t.intervenant||"",date:otToday(),nextRelance:otAddDays(otToday(),otDelai(t.club)),done:false});
   otSave("Relance ticket "+t.number+" — "+otKP(t.club));showToast("✓ Relance notée, prochaine dans "+otDelai(t.club)+" j");
 };
+window.otTkClubTous=function(club){if(!club)return;const l=(DATA.tickets||[]).filter(t=>!t.club);if(!l.length)return;if(!confirm("Rattacher les "+l.length+" tickets sans club à "+otKP(club)+" ?"))return;l.forEach(t=>t.club=club);otSave(l.length+" tickets Xurrent rattachés à "+otKP(club))};
 window.otTkClub=function(id,club){const t=(DATA.tickets||[]).find(x=>x.id===id);if(!t)return;t.club=club;otSave("Ticket "+t.number+" affecté à "+club)};
 window.otTkClore=function(id){const t=(DATA.tickets||[]).find(x=>x.id===id);if(!t)return;t.status="termine";(DATA.followups||[]).forEach(f=>{if(f.ticketId===id)f.done=true});otSave("Ticket "+t.number+" clôturé")};
 function otMailRelance(t){
@@ -229,7 +230,7 @@ function otRenderXurrent(){
     const l=liste.filter(x=>(x.t.club||"")===club);if(!l.length&&!club)return "";
     const d=l.filter(x=>x.due);const nbOuv=l.filter(x=>!x.clos).length;
     return `<div class="panel" style="margin-bottom:12px;${d.length?"border-left:4px solid #FE7F00":""}">
-      <div class="panel-header"><span class="panel-title">${otEsc(club?otKP(club):"Sans club reconnu")}</span>
+      <div class="panel-header"><span class="panel-title">${otEsc(club?otKP(club):"Sans club reconnu")}${!club&&l.some(x=>!x.clos)?` <select class="form-select" style="font-size:12px;padding:4px;max-width:220px;display:inline-block;margin-left:8px" onchange="otTkClubTous(this.value);this.value=''"><option value="">Tout rattacher à…</option>${clubOpts()}</select>`:""}</span>
         <span style="display:flex;gap:8px;align-items:center;font-size:12px;color:#6B7280">${nbOuv} ouvert(s)${s.voirClos?" · "+(l.length-nbOuv)+" clôturé(s)":""} · ${d.length?`<strong style="color:#C2410C">${d.length} à relancer</strong>`:"à jour"}
         ${club?`· relance tous les <input type="number" min="1" max="30" value="${s.delais[club]!=null&&s.delais[club]!==""?s.delais[club]:""}" placeholder="${s.defaut||3}" style="width:46px;padding:3px;border:1px solid #E5E7EB;border-radius:6px" data-c="${otEsc(club)}" onchange="otSetDelai(this.dataset.c,this.value)"> j`:""}</span></div>
       ${l.length?`<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>N°</th><th>Titre</th><th>Statut</th><th>Créé</th><th>Dernière relance</th><th></th></tr></thead><tbody>
