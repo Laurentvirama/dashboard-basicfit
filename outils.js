@@ -139,24 +139,26 @@ window.otXurrentImport=function(){
         return {num,key:otTkKey(num),titre:titre||("Ticket "+num),statut:otTkStatus(c.statut?r[c.statut]:""),statutBrut:String(c.statut?r[c.statut]:""),club:otFindClub(texte),cree:otParseDate(c.cree?r[c.cree]:"")||otToday(),prio:otTkPrio(c.prio?r[c.prio]:""),desc:String(c.desc?r[c.desc]:"").slice(0,500),qui:String(c.qui?r[c.qui]:"").slice(0,120)};
       }).filter(Boolean);
       const exist=new Map((DATA.tickets||[]).map(t=>[otTkKey(t.number),t]));
-      const nouveaux=lignes.filter(l=>!exist.has(l.key)),maj=lignes.filter(l=>exist.has(l.key)&&exist.get(l.key).status!==l.statut);
+      const nouveaux=lignes.filter(l=>!exist.has(l.key)&&l.statut!=="termine"),termNeufs=lignes.filter(l=>!exist.has(l.key)&&l.statut==="termine"),maj=lignes.filter(l=>exist.has(l.key)&&exist.get(l.key).status!==l.statut);
       const horsCluster=lignes.filter(l=>!l.club);
       window._otTkPending=lignes;
       showModal(`<div class="form-title">📥 Import Xurrent — ${otEsc(f.name)}</div>
         <div style="font-size:13px;line-height:1.7">
           <div>✅ <strong>${lignes.length}</strong> tickets lus, dont <strong>${lignes.filter(l=>l.statut!=="termine").length}</strong> encore ouverts</div>
-          <div>🆕 <strong>${nouveaux.length}</strong> nouveaux · 🔄 <strong>${maj.length}</strong> changements de statut</div>
+          <div>🆕 <strong>${nouveaux.length}</strong> nouveaux tickets ouverts · 🔄 <strong>${maj.length}</strong> changements de statut</div>
+          ${termNeufs.length?`<div>🗃 <strong>${termNeufs.length}</strong> tickets déjà terminés, ignorés</div>`:""}
           <div>${horsCluster.length?`⚠ <strong>${horsCluster.length}</strong> sans club du cluster reconnu (ils seront importés « Sans club », tu pourras les affecter)`:"✓ Tous rattachés à un club"}</div>
         </div>
         <div style="font-size:11px;color:#6B7280;margin-top:10px">Colonnes utilisées : n° = ${otEsc(c.num)}${c.titre?" · titre = "+otEsc(c.titre):""}${c.statut?" · statut = "+otEsc(c.statut):""}${c.site?" · club = "+otEsc(c.site):""}${c.cree?" · date = "+otEsc(c.cree):""}</div>
-        <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin-top:10px"><input type="checkbox" id="otTkHors" ${horsCluster.length>lignes.length/2?"":"checked"}> Importer aussi les tickets sans club reconnu</label>
+        <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin-top:10px"><input type="checkbox" id="otTkSansTermines" checked> Ignorer les tickets déjà terminés (historique)</label>
+        <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin-top:6px"><input type="checkbox" id="otTkHors" ${horsCluster.length>lignes.length/2?"":"checked"}> Importer aussi les tickets sans club reconnu</label>
         <div class="form-actions"><button class="form-cancel" onclick="closeModal()">Annuler</button><button class="form-submit" onclick="otXurrentApply()">Importer</button></div>`);
       window._otTkFile=f.name;
     }catch(e){showToast("⚠ "+e.message)}
   });
 };
 window.otXurrentApply=function(){
-  const lignes=window._otTkPending||[];const hors=document.getElementById("otTkHors")?.checked;
+  const lignes=window._otTkPending||[];const hors=document.getElementById("otTkHors")?.checked;const sansTerm=document.getElementById("otTkSansTermines")?.checked!==false;let ign=0;
   if(!DATA.tickets)DATA.tickets=[];
   let n=0,m=0;const changes=[],rouverts=[];
   lignes.forEach(l=>{
@@ -167,15 +169,16 @@ window.otXurrentApply=function(){
       else if(t.status!==l.statut){changes.push((t.number)+" : "+t.status+" → "+l.statut);t.status=l.statut;m++}
       if(!t.club&&l.club)t.club=l.club;
       t.source=t.source||"xurrent";t.xurrentStatut=l.statutBrut;
+    }else if(sansTerm&&l.statut==="termine"){ign++;
     }else{
       DATA.tickets.push({id:nextId(DATA.tickets),number:"#"+l.num.replace(/^#/,""),ref:l.titre,club:l.club,salle:"Non affecté",title:l.titre,description:l.desc,intervenant:l.qui,priority:l.prio,status:l.statut,dateCreated:l.cree,dateTarget:"",source:"xurrent",xurrentStatut:l.statutBrut});n++;
     }
   });
   otXS().lastImport=new Date().toISOString();
-  logChange("Import Xurrent ("+(window._otTkFile||"fichier")+") : "+n+" nouveaux, "+m+" statuts mis à jour");
+  logChange("Import Xurrent ("+(window._otTkFile||"fichier")+") : "+n+" nouveaux, "+m+" statuts mis à jour"+(ign?", "+ign+" terminés ignorés":""));
   if(changes.length)addNotification("🎫 Xurrent : "+changes.length+" statut(s) modifié(s)",changes.slice(0,5).join(" · "),"info");
   if(rouverts.length)addNotification("🎫 Clôturé ici, encore ouvert dans Xurrent",rouverts.join(", ")+" : pense à le clôturer aussi dans Xurrent","info");
-  closeModal();saveData();render();showToast("✓ "+n+" nouveaux tickets, "+m+" mis à jour");
+  closeModal();saveData();render();showToast("✓ "+n+" nouveaux tickets, "+m+" mis à jour"+(ign?", "+ign+" terminés ignorés":""));
 };
 window.otSetDelai=function(club,v){const s=otXS();if(club==="__defaut")s.defaut=Math.max(1,+v||3);else s.delais[club]=v===""?"":Math.max(1,+v||1);saveData();render()};
 window.otRelance=function(id){
