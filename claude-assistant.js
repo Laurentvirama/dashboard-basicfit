@@ -388,12 +388,31 @@ window.claudeMainsLibres=function(){
   if(_claudeMainsLibres){showToast("🎙 Mains libres : je t'écoute après chaque réponse. Dis « stop » pour arrêter.");if(!_claudeEcoute&&!_claudeBusy)claudeEcouter()}
   else{try{_claudeReco&&_claudeReco.stop()}catch(e){}try{speechSynthesis.cancel()}catch(e){}}
 };
+/* Voix de lecture : réglée par appareil (les voix installées diffèrent entre PC, iPhone, navigateurs) */
+function claudeVoixPref(){let p={};try{p=JSON.parse(localStorage.getItem("claudeVoix")||"{}")||{}}catch(e){}
+  return {nom:p.nom||"",vitesse:Number(p.vitesse)||1.05,hauteur:Number(p.hauteur)||1}}
+function claudeVoixSet(k,v){const p=claudeVoixPref();p[k]=v;try{localStorage.setItem("claudeVoix",JSON.stringify(p))}catch(e){}}
+function claudeVoixListe(){try{return speechSynthesis.getVoices().filter(v=>/^fr/i.test(v.lang))}catch(e){return[]}}
+function claudeVoixChoisie(){const l=claudeVoixListe(),n=claudeVoixPref().nom;return (n&&l.find(v=>v.name===n))||l[0]||null}
+window.claudeVoixTest=function(){claudeParler("Bonjour Laurent, voici ma nouvelle voix pour ton tableau de bord.")};
+try{if("speechSynthesis" in window)speechSynthesis.onvoiceschanged=()=>{if(typeof _claudeShowSettings!=="undefined"&&_claudeShowSettings&&_claudeOpen)claudeRender()}}catch(e){}
+function claudeVoixReglages(){
+  if(!("speechSynthesis" in window))return '<div style="color:#9CA3AF;margin-top:6px">Lecture vocale non disponible sur ce navigateur.</div>';
+  const l=claudeVoixListe(),p=claudeVoixPref(),c=claudeVoixChoisie();
+  const opts=l.length?l.map(v=>`<option value="${claudeEsc(v.name)}" ${c&&c.name===v.name?"selected":""}>${claudeEsc(v.name.replace(/^Microsoft |^Google /,""))} (${claudeEsc(v.lang)})${v.localService?"":" · en ligne"}</option>`).join(""):'<option>Chargement des voix…</option>';
+  return `<div style="font-weight:700;margin:10px 0 4px">🔊 Voix de l'assistant <span style="font-weight:400;color:#9CA3AF">(propre à cet appareil)</span></div>
+    <select onchange="claudeVoixSet('nom',this.value);claudeVoixTest()" style="width:100%;padding:4px;border:1px solid #E5E7EB;border-radius:6px;font-size:12px">${opts}</select>
+    <label style="display:flex;align-items:center;gap:6px;margin-top:6px">Vitesse <input type="range" min="0.7" max="1.5" step="0.05" value="${p.vitesse}" oninput="this.nextElementSibling.textContent=Number(this.value).toFixed(2)" onchange="claudeVoixSet('vitesse',Number(this.value));claudeVoixTest()" style="flex:1"><span>${p.vitesse.toFixed(2)}</span></label>
+    <label style="display:flex;align-items:center;gap:6px">Tonalité <input type="range" min="0.6" max="1.4" step="0.05" value="${p.hauteur}" oninput="this.nextElementSibling.textContent=Number(this.value).toFixed(2)" onchange="claudeVoixSet('hauteur',Number(this.value));claudeVoixTest()" style="flex:1"><span>${p.hauteur.toFixed(2)}</span></label>
+    <button onclick="claudeVoixTest()" style="margin-top:4px;font-size:11px;border:1px solid #E5E7EB;background:#fff;border-radius:6px;padding:3px 9px;cursor:pointer">▶ Écouter</button>`;
+}
 function claudeParler(txt,ensuite){
   try{
     if(!("speechSynthesis" in window)||!txt){ensuite&&ensuite();return}
     const propre=String(txt).replace(/\*\*|__|#+|`/g,"").replace(/^\s*[-•*]\s+/gm,"").replace(/https?:\S+/g,"").replace(/\n+/g,". ").slice(0,700);
-    const u=new SpeechSynthesisUtterance(propre);u.lang="fr-FR";u.rate=1.05;
-    const v=speechSynthesis.getVoices().find(v=>/^fr/i.test(v.lang));if(v)u.voice=v;
+    const u=new SpeechSynthesisUtterance(propre);u.lang="fr-FR";
+    const pv=claudeVoixPref();u.rate=pv.vitesse;u.pitch=pv.hauteur;
+    const v=claudeVoixChoisie();if(v){u.voice=v;u.lang=v.lang}
     u.onend=()=>{ensuite&&setTimeout(ensuite,300)};u.onerror=()=>{ensuite&&ensuite()};
     speechSynthesis.cancel();speechSynthesis.speak(u);
   }catch(e){ensuite&&ensuite()}
@@ -531,6 +550,7 @@ function claudeRender(){
       <label style="margin-top:8px"><input type="checkbox" ${s.vocalDirect?"checked":""} onchange="claudeSettings().vocalDirect=this.checked;saveData();claudeRender()"> Commandes vocales appliquées directement (sans validation)</label>
       <label><input type="checkbox" ${s.lectureVoix?"checked":""} onchange="claudeSettings().lectureVoix=this.checked;saveData();claudeRender()"> Lire la réponse à voix haute après une commande vocale</label>
       <label><input type="checkbox" ${s.anonymiser?"checked":""} onchange="claudeSettings().anonymiser=this.checked;saveData();claudeRender()"> Anonymiser les noms des agents avant l'envoi</label>
+      ${claudeVoixReglages()}
       <div style="color:#9CA3AF;margin-top:4px">La revue automatique ne fait seule que l'organisation ; ses autres propositions attendent ta validation. Chaque série d'actions peut être annulée (↩).</div></div>`:""}
     <div class="claude-body" id="claudeBody">
       ${pend.length?`<div class="claude-msg confirm"><div style="font-weight:700;margin-bottom:4px">⏳ ${pend.length} proposition(s) de la revue à valider</div>${pend.map(x=>`<div style="display:flex;justify-content:space-between;gap:6px;align-items:center;margin:3px 0"><span>${claudeEsc(CLAUDE_LABELS[x.name]+" : "+claudeDecrire(x.name,x.input))}</span><span style="white-space:nowrap"><button onclick="claudePendingAppliquer(${x.id},true)" style="font-size:11px;border:none;background:#16A34A;color:#fff;border-radius:6px;padding:2px 7px;cursor:pointer">✅</button> <button onclick="claudePendingAppliquer(${x.id},false)" style="font-size:11px;border:1px solid #E5E7EB;background:#fff;border-radius:6px;padding:2px 7px;cursor:pointer">✕</button></span></div>`).join("")}</div>`:""}
