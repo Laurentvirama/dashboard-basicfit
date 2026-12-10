@@ -144,7 +144,7 @@ window.otXurrentImport=function(){
       window._otTkPending=lignes;
       showModal(`<div class="form-title">📥 Import Xurrent — ${otEsc(f.name)}</div>
         <div style="font-size:13px;line-height:1.7">
-          <div>✅ <strong>${lignes.length}</strong> tickets lus</div>
+          <div>✅ <strong>${lignes.length}</strong> tickets lus, dont <strong>${lignes.filter(l=>l.statut!=="termine").length}</strong> encore ouverts</div>
           <div>🆕 <strong>${nouveaux.length}</strong> nouveaux · 🔄 <strong>${maj.length}</strong> changements de statut</div>
           <div>${horsCluster.length?`⚠ <strong>${horsCluster.length}</strong> sans club du cluster reconnu (ils seront importés « Sans club », tu pourras les affecter)`:"✓ Tous rattachés à un club"}</div>
         </div>
@@ -213,20 +213,23 @@ function otTkTri(a,b){const m=otXS().tri||"relance";const da=a.t.dateCreated||""
   if(m==="ancien")return da.localeCompare(db);if(m==="recent")return db.localeCompare(da);
   return (b.due-a.due)||((b.j||0)-(a.j||0))||da.localeCompare(db)}
 window.otSetTri=function(v){otXS().tri=v;saveData();render()};
+window.otVoirClos=function(v){otXS().voirClos=v;saveData();render()};
 function otRenderXurrent(){
-  const s=otXS();const liste=otARelancer();
-  const due=liste.filter(x=>x.due);
+  const s=otXS();const ouverts=otARelancer();
+  const due=ouverts.filter(x=>x.due);
+  const clos=(DATA.tickets||[]).filter(t=>t.status==="termine").map(t=>({t,last:otLastRelance(t),j:null,due:false,clos:true}));
+  const liste=s.voirClos?ouverts.concat(clos):ouverts;
   const clubs=[...(DATA.clubs||[]).map(c=>c.name),""];
   const cartes=clubs.map(club=>{
     const l=liste.filter(x=>(x.t.club||"")===club);if(!l.length&&!club)return "";
-    const d=l.filter(x=>x.due);
+    const d=l.filter(x=>x.due);const nbOuv=l.filter(x=>!x.clos).length;
     return `<div class="panel" style="margin-bottom:12px;${d.length?"border-left:4px solid #FE7F00":""}">
       <div class="panel-header"><span class="panel-title">${otEsc(club?otKP(club):"Sans club reconnu")}</span>
-        <span style="display:flex;gap:8px;align-items:center;font-size:12px;color:#6B7280">${l.length} ouvert(s) · ${d.length?`<strong style="color:#C2410C">${d.length} à relancer</strong>`:"à jour"}
+        <span style="display:flex;gap:8px;align-items:center;font-size:12px;color:#6B7280">${nbOuv} ouvert(s)${s.voirClos?" · "+(l.length-nbOuv)+" clôturé(s)":""} · ${d.length?`<strong style="color:#C2410C">${d.length} à relancer</strong>`:"à jour"}
         ${club?`· relance tous les <input type="number" min="1" max="30" value="${s.delais[club]!=null&&s.delais[club]!==""?s.delais[club]:""}" placeholder="${s.defaut||3}" style="width:46px;padding:3px;border:1px solid #E5E7EB;border-radius:6px" data-c="${otEsc(club)}" onchange="otSetDelai(this.dataset.c,this.value)"> j`:""}</span></div>
       ${l.length?`<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>N°</th><th>Titre</th><th>Statut</th><th>Créé</th><th>Dernière relance</th><th></th></tr></thead><tbody>
-      ${l.sort(otTkTri).map(x=>`<tr style="${x.due?"background:#FFF7ED":""}"><td><strong>${otEsc(x.t.number)}</strong>${x.t.source==="xurrent"?' <span class="badge" style="background:#EEF2FF;color:#4338CA">Xurrent</span>':""}</td><td>${otEsc(x.t.title)}</td><td>${otEsc(x.t.xurrentStatut||x.t.status)}</td><td>${otFr(x.t.dateCreated)}</td><td>${otFr(x.last)}${x.j!=null?` <span style="color:${x.due?"#C2410C":"#6B7280"}">(${x.j} j)</span>`:""}</td>
-        <td style="white-space:nowrap">${!club?`<select class="form-select" style="font-size:11px;padding:3px;max-width:120px;display:inline-block" onchange="otTkClub(${x.t.id},this.value)"><option value="">Affecter…</option>${clubOpts()}</select> `:""}<button class="btn-secondary" style="font-size:11px" onclick="otRelance(${x.t.id})">✓ Relancé</button> <button class="btn-secondary" style="font-size:11px" onclick="otMail(${x.t.id})">✉</button> <button class="btn-secondary" style="font-size:11px" title="Clôturer" onclick="otTkClore(${x.t.id})">🏁</button></td></tr>`).join("")}
+      ${l.sort(otTkTri).map(x=>`<tr style="${x.due?"background:#FFF7ED":x.clos?"opacity:.6":""}"><td><strong>${otEsc(x.t.number)}</strong>${x.t.source==="xurrent"?' <span class="badge" style="background:#EEF2FF;color:#4338CA">Xurrent</span>':""}</td><td>${otEsc(x.t.title)}</td><td>${otEsc(x.t.xurrentStatut||x.t.status)}</td><td>${otFr(x.t.dateCreated)}</td><td>${otFr(x.last)}${x.j!=null?` <span style="color:${x.due?"#C2410C":"#6B7280"}">(${x.j} j)</span>`:""}</td>
+        <td style="white-space:nowrap">${x.clos?'<span style="font-size:11px;color:#16A34A">✓ Clôturé</span>':`${!club?`<select class="form-select" style="font-size:11px;padding:3px;max-width:120px;display:inline-block" onchange="otTkClub(${x.t.id},this.value)"><option value="">Affecter…</option>${clubOpts()}</select> `:""}<button class="btn-secondary" style="font-size:11px" onclick="otRelance(${x.t.id})">✓ Relancé</button> <button class="btn-secondary" style="font-size:11px" onclick="otMail(${x.t.id})">✉</button> <button class="btn-secondary" style="font-size:11px" title="Clôturer" onclick="otTkClore(${x.t.id})">🏁</button>`}</td></tr>`).join("")}
       </tbody></table></div>`:'<div class="empty-state" style="padding:14px;color:#16A34A">✓ Aucun ticket ouvert</div>'}
     </div>`;
   }).join("");
@@ -235,6 +238,7 @@ function otRenderXurrent(){
     <div style="padding:12px 20px;font-size:13px;color:#374151;line-height:1.6">
       ${due.length?`<strong style="color:#C2410C">${due.length} ticket(s) à relancer aujourd'hui.</strong>`:"✓ Aucun ticket à relancer aujourd'hui."}
       Dernier import : ${s.lastImport?fmtDate(s.lastImport):"jamais"}. Délai par défaut : <input type="number" min="1" max="30" value="${s.defaut||3}" style="width:46px;padding:3px;border:1px solid #E5E7EB;border-radius:6px" onchange="otSetDelai('__defaut',this.value)"> jours entre deux relances.
+      · <label style="white-space:nowrap"><input type="checkbox" ${s.voirClos?"checked":""} onchange="otVoirClos(this.checked)"> Afficher aussi les tickets clôturés (${(DATA.tickets||[]).filter(t=>t.status==="termine").length})</label>
       · Trier : <select style="padding:3px;border:1px solid #E5E7EB;border-radius:6px" onchange="otSetTri(this.value)">${[["relance","À relancer d'abord"],["ancien","Plus anciens d'abord"],["recent","Plus récents d'abord"]].map(([v,t])=>`<option value="${v}" ${(s.tri||"relance")===v?"selected":""}>${t}</option>`).join("")}</select>
       <div style="font-size:11px;color:#6B7280;margin-top:4px">Dans Xurrent, exporte la liste de tes demandes (Excel ou CSV) puis importe-la ici : nouveaux tickets ajoutés, statuts mis à jour, club reconnu par son code KP ou son nom. Une alerte arrive chaque matin s'il y a des relances à faire.</div>
     </div></div>${cartes}`;
