@@ -136,7 +136,7 @@ window.otXurrentImport=function(){
         const num=String(r[c.num]||"").trim();if(!num)return null;
         const titre=String(c.titre?r[c.titre]:"").trim();
         const texte=[c.site?r[c.site]:"",titre,c.desc?r[c.desc]:""].join(" ");
-        return {site:String(c.site?r[c.site]:"").slice(0,80),num,key:otTkKey(num),titre:titre||("Ticket "+num),statut:otTkStatus(c.statut?r[c.statut]:""),statutBrut:String(c.statut?r[c.statut]:""),club:otFindClub(texte),cree:otParseDate(c.cree?r[c.cree]:"")||otToday(),prio:otTkPrio(c.prio?r[c.prio]:""),desc:String(c.desc?r[c.desc]:"").slice(0,500),qui:String(c.qui?r[c.qui]:"").slice(0,120)};
+        return {site:String(c.site?r[c.site]:"").slice(0,80),num,key:otTkKey(num),titre:titre||("Ticket "+num),statut:otTkStatus(c.statut?r[c.statut]:""),statutBrut:String(c.statut?r[c.statut]:""),club:otFindClub(texte)||otFindClub(headers.filter(h=>h!==c.num).map(h=>r[h]instanceof Date?"":r[h]).join(" | ")),cree:otParseDate(c.cree?r[c.cree]:"")||otToday(),prio:otTkPrio(c.prio?r[c.prio]:""),desc:String(c.desc?r[c.desc]:"").slice(0,500),qui:String(c.qui?r[c.qui]:"").slice(0,120)};
       }).filter(Boolean);
       const exist=new Map((DATA.tickets||[]).map(t=>[otTkKey(t.number),t]));
       const nouveaux=lignes.filter(l=>!exist.has(l.key)&&l.statut!=="termine"),termNeufs=lignes.filter(l=>!exist.has(l.key)&&l.statut==="termine"),maj=lignes.filter(l=>exist.has(l.key)&&exist.get(l.key).status!==l.statut);
