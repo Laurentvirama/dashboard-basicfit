@@ -5,12 +5,13 @@
 const crypto = require("crypto");
 const { onRequest } = require("firebase-functions/v2/https");
 const { defineSecret } = require("firebase-functions/params");
-const admin = require("firebase-admin");
+const { initializeApp } = require("firebase-admin/app");
+const { getFirestore, FieldValue } = require("firebase-admin/firestore");
 const { StreamableHTTPServerTransport } = require("@modelcontextprotocol/sdk/server/streamableHttp.js");
 const { buildServer } = require("./server");
 
-admin.initializeApp();
-const db = admin.firestore();
+initializeApp();
+const db = getFirestore();
 const MCP_TOKEN = defineSecret("MCP_TOKEN");
 
 const DOC = db.collection("dashboards").doc("bf_dash_s77_v1"); // même document que le dashboard
@@ -40,9 +41,9 @@ const store = {
       if (Buffer.byteLength(after) > MAX_BYTES) throw new Error("Le dashboard dépasserait 1 Mo : modification refusée");
       tx.set(backupRef, {
         payload: before, afterHash: sha(after), resume: resume || "",
-        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        createdAt: FieldValue.serverTimestamp(),
       });
-      tx.set(DOC, { payload: after, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+      tx.set(DOC, { payload: after, updatedAt: FieldValue.serverTimestamp() });
       return out;
     });
     prune().catch((e) => console.warn("prune", e));
@@ -59,7 +60,7 @@ const store = {
       if (sha(current) !== b.data().afterHash) {
         throw new Error("Le dashboard a été modifié depuis (sur le PC ou l'iPhone) : annulation automatique refusée pour ne rien écraser. Corrige l'élément avec « modifier ».");
       }
-      tx.set(DOC, { payload: b.data().payload, updatedAt: admin.firestore.FieldValue.serverTimestamp() });
+      tx.set(DOC, { payload: b.data().payload, updatedAt: FieldValue.serverTimestamp() });
       tx.delete(b.ref);
       return "Annulé : « " + (b.data().resume || "dernière modification") + " ».";
     });
