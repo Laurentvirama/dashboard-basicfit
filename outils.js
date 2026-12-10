@@ -136,7 +136,7 @@ window.otXurrentImport=function(){
         const num=String(r[c.num]||"").trim();if(!num)return null;
         const titre=String(c.titre?r[c.titre]:"").trim();
         const texte=[c.site?r[c.site]:"",titre,c.desc?r[c.desc]:""].join(" ");
-        return {num,key:otTkKey(num),titre:titre||("Ticket "+num),statut:otTkStatus(c.statut?r[c.statut]:""),statutBrut:String(c.statut?r[c.statut]:""),club:otFindClub(texte),cree:otParseDate(c.cree?r[c.cree]:"")||otToday(),prio:otTkPrio(c.prio?r[c.prio]:""),desc:String(c.desc?r[c.desc]:"").slice(0,500),qui:String(c.qui?r[c.qui]:"").slice(0,120)};
+        return {site:String(c.site?r[c.site]:"").slice(0,80),num,key:otTkKey(num),titre:titre||("Ticket "+num),statut:otTkStatus(c.statut?r[c.statut]:""),statutBrut:String(c.statut?r[c.statut]:""),club:otFindClub(texte),cree:otParseDate(c.cree?r[c.cree]:"")||otToday(),prio:otTkPrio(c.prio?r[c.prio]:""),desc:String(c.desc?r[c.desc]:"").slice(0,500),qui:String(c.qui?r[c.qui]:"").slice(0,120)};
       }).filter(Boolean);
       const exist=new Map((DATA.tickets||[]).map(t=>[otTkKey(t.number),t]));
       const nouveaux=lignes.filter(l=>!exist.has(l.key)&&l.statut!=="termine"),termNeufs=lignes.filter(l=>!exist.has(l.key)&&l.statut==="termine"),maj=lignes.filter(l=>exist.has(l.key)&&exist.get(l.key).status!==l.statut);
@@ -147,11 +147,11 @@ window.otXurrentImport=function(){
           <div>✅ <strong>${lignes.length}</strong> tickets lus, dont <strong>${lignes.filter(l=>l.statut!=="termine").length}</strong> encore ouverts</div>
           <div>🆕 <strong>${nouveaux.length}</strong> nouveaux tickets ouverts · 🔄 <strong>${maj.length}</strong> changements de statut</div>
           ${termNeufs.length?`<div>🗃 <strong>${termNeufs.length}</strong> tickets déjà terminés, ignorés</div>`:""}
-          <div>${horsCluster.length?`⚠ <strong>${horsCluster.length}</strong> sans club du cluster reconnu (ils seront importés « Sans club », tu pourras les affecter)`:"✓ Tous rattachés à un club"}</div>
+          <div>${horsCluster.length?`⚠ <strong>${horsCluster.length}</strong> sans club du cluster reconnu (ils seront importés « Sans club », tu pourras les affecter)<div style="font-size:11px;color:#6B7280">Valeurs lues : ${[...new Set(horsCluster.map(l=>l.site||l.titre.slice(0,40)))].slice(0,5).map(otEsc).join(" · ")}</div>`:"✓ Tous rattachés à un club"}</div>
         </div>
         <div style="font-size:11px;color:#6B7280;margin-top:10px">Colonnes utilisées : n° = ${otEsc(c.num)}${c.titre?" · titre = "+otEsc(c.titre):""}${c.statut?" · statut = "+otEsc(c.statut):""}${c.site?" · club = "+otEsc(c.site):""}${c.cree?" · date = "+otEsc(c.cree):""}</div>
         <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin-top:10px"><input type="checkbox" id="otTkSansTermines" checked> Ignorer les tickets déjà terminés (historique)</label>
-        <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin-top:6px"><input type="checkbox" id="otTkHors" ${horsCluster.length>lignes.length/2?"":"checked"}> Importer aussi les tickets sans club reconnu</label>
+        <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin-top:6px"><input type="checkbox" id="otTkHors" checked> Importer aussi les tickets sans club reconnu</label>
         <div class="form-actions"><button class="form-cancel" onclick="closeModal()">Annuler</button><button class="form-submit" onclick="otXurrentApply()">Importer</button></div>`);
       window._otTkFile=f.name;
     }catch(e){showToast("⚠ "+e.message)}
