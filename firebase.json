@@ -4,6 +4,12 @@
       "source": "functions",
       "codebase": "default",
       "runtime": "nodejs22"
+    },
+    {
+      "source": "functions-mcp",
+      "codebase": "mcp",
+      "runtime": "nodejs22",
+      "ignore": ["node_modules", ".git", "*.log"]
     }
   ]
 }
