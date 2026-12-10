@@ -387,6 +387,10 @@ const TABS=[
   {id:"calendrier",label:"Calendrier",icon:"📆"},
   {id:"reminders",label:"Rappels",icon:"⏰"},
   {id:"followups",label:"Relances tickets",icon:"🔄"},
+  {id:"xurrent",label:"Tickets Xurrent",icon:"🎫"},
+  {id:"pilotage",label:"Pilotage",icon:"🧭"},
+  {id:"agendas",label:"Agendas & imports",icon:"🗓"},
+  {id:"documents",label:"Modèles & dossiers",icon:"🗂"},
   {id:"cv",label:"Recrutement / CV",icon:"📄"},
   {id:"avis",label:"Avis Google",icon:"⭐"},
   {id:"overview",label:"Clubs",icon:"◉"},
@@ -437,6 +441,7 @@ function renderTabs(){
     const todayAlerts=(DATA.calEvents||[]).filter(e=>{const d=e.date;const td=new Date().toISOString().split("T")[0];return d===td}).length;
     if(t.id==="calendrier"&&todayAlerts>0)badge=`<span class="tab-badge" style="background:#9333EA">${todayAlerts}</span>`;
     if(t.id==="moduleTickets"&&activeTickets>0)badge=`<span class="tab-badge" style="background:#FE7F00">${activeTickets}</span>`;
+    if(window.OUTILS_TABS&&OUTILS_TABS[t.id]&&typeof otBadge==="function")badge=otBadge(t.id);
     return `<button class="tab ${activeTab===t.id?'active':''}" data-tab="${t.id}"><span style="font-size:12px">${t.icon}</span> ${t.label}${badge}</button>`;
   }).join("");
   c.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{activeTab=b.dataset.tab;render()});
@@ -843,6 +848,10 @@ function renderContent(){
     area.innerHTML=renderSmartsheetTab();
   }
 
+  else if(window.OUTILS_TABS&&OUTILS_TABS[activeTab]){
+    area.innerHTML=OUTILS_TABS[activeTab]();
+  }
+
   else if(activeTab==="visits"){
     const v=fil(DATA.visits);
     const sortedV=[...v].sort((a,b)=>{if(a.done!==b.done)return a.done?1:-1;return new Date(b.date)-new Date(a.date)});
@@ -1101,7 +1110,7 @@ function renderContent(){
         <div class="section-title">📄 Recrutement / Gestion CV</div>
         <div style="display:flex;gap:8px;align-items:center">
           <div class="save-indicator" id="saveIndicator" style="background:rgba(22,163,74,.12);color:#16A34A">✓ Sauvegardé</div>
-          <button class="btn-add" onclick="addCVForm()">+ Nouveau CV</button>
+          <button class="btn-secondary" onclick="otImportCVs()">📥 Importer des CV</button> <button class="btn-add" onclick="addCVForm()">+ Nouveau CV</button>
         </div>
       </div>
 

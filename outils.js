@@ -1,0 +1,721 @@
+// ═══════════════════════════════════════════════════════════════════════
+// OUTILS DE PILOTAGE (déc. 2026)
+// • Tickets Xurrent : import de l'export (Excel/CSV), relance par club, export Excel
+// • Agendas & imports : Outlook (.ics), planning Workday (Excel), export Smartsheet,
+//   avec détection et notification des changements
+// • Modèles & dossiers : feedbacks Workday, demande d'avertissement au RH, fiches
+//   (tenues, consignes, réunion…), modèles perso, dossier par agent
+// • Pilotage : suggestions automatiques, tournée, rappels pour fédérer l'équipe
+// • Recrutement : import de CV (PDF, Word, texte) pour le tri
+// Toutes les données restent dans DATA (synchronisées Firebase comme le reste).
+// ═══════════════════════════════════════════════════════════════════════
+
+// ─── Utilitaires ─────────────────────────────────────────────────────────
+function otEsc(s){return String(s==null?"":s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function otNorm(s){return String(s==null?"":s).normalize("NFD").replace(/[̀-ͯ]/g,"").toLowerCase().replace(/\s+/g," ").trim()}
+function otIso(d){return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")}
+function otToday(){return otIso(new Date())}
+function otAddDays(iso,n){const d=new Date(iso+"T12:00:00");d.setDate(d.getDate()+n);return otIso(d)}
+function otDaysBetween(a,b){return Math.round((new Date(b+"T12:00:00")-new Date(a+"T12:00:00"))/864e5)}
+function otHM(d){return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")}
+function otFr(iso){if(!iso)return "—";const p=String(iso).slice(0,10).split("-");return p.length===3?p[2]+"/"+p[1]+"/"+p[0]:iso}
+function otJour(iso){return new Date(iso+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long"})}
+function otKPnum(club){const c=(DATA.clubs||[]).find(x=>x.name===club);return c&&c.code?c.code.replace(/\D/g,""):""}
+function otKP(club){const n=otKPnum(club);return n?"KP "+n+" – "+club:(club||"Sans club")}
+function otCopy(txt){(navigator.clipboard?navigator.clipboard.writeText(txt):Promise.reject()).then(()=>showToast("📋 Copié")).catch(()=>{const t=document.createElement("textarea");t.value=txt;document.body.appendChild(t);t.select();try{document.execCommand("copy");showToast("📋 Copié")}catch(e){showToast("⚠ Copie impossible")}t.remove()})}
+function otPickFile(accept,cb,multiple){const i=document.createElement("input");i.type="file";i.accept=accept;if(multiple)i.multiple=true;i.style.display="none";document.body.appendChild(i);i.onchange=()=>{const f=[...i.files];i.remove();if(f.length)cb(multiple?f:f[0])};i.click()}
+function otLoadScript(src,test){return new Promise(res=>{if(test())return res(true);const s=document.createElement("script");s.src=src;s.onload=()=>res(test());s.onerror=()=>res(false);document.head.appendChild(s)})}
+function otSave(msg){if(msg)logChange(msg);saveData();render()}
+
+// Dates et heures venant d'Excel ou de texte
+function otParseDate(v){
+  if(v==null||v==="")return "";
+  if(v instanceof Date&&!isNaN(v))return otIso(v);
+  if(typeof v==="number"&&v>20000&&v<80000){const d=new Date(Math.round((v-25569)*864e5));return otIso(new Date(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()))}
+  const s=String(v).trim();
+  let m=s.match(/^(\d{4})-(\d{2})-(\d{2})/);if(m)return m[1]+"-"+m[2]+"-"+m[3];
+  m=s.match(/^(\d{1,2})[\/.\-](\d{1,2})[\/.\-](\d{2,4})/);if(m){const y=m[3].length===2?"20"+m[3]:m[3];return y+"-"+m[2].padStart(2,"0")+"-"+m[1].padStart(2,"0")}
+  const mois=["janv","fevr","mars","avr","mai","juin","juil","aout","sept","oct","nov","dec"];
+  m=otNorm(s).match(/(\d{1,2})\s+([a-z]+)\.?\s+(\d{4})/);if(m){const i=mois.findIndex(x=>m[2].startsWith(x.slice(0,3)));if(i>=0)return m[3]+"-"+String(i+1).padStart(2,"0")+"-"+m[1].padStart(2,"0")}
+  return "";
+}
+function otParseTime(v){
+  if(v==null||v==="")return "";
+  if(v instanceof Date&&!isNaN(v))return otHM(v);
+  if(typeof v==="number"&&v>=0&&v<1){const m=Math.round(v*1440);return String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0")}
+  const m=String(v).match(/(\d{1,2})\s*[h:.]\s*(\d{2})?/i);if(!m)return "";
+  return m[1].padStart(2,"0")+":"+(m[2]||"00");
+}
+function otParseRange(v){
+  const m=String(v||"").match(/(\d{1,2})\s*[h:.]?\s*(\d{2})?\s*(?:-|–|—|à|a|>)\s*(\d{1,2})\s*[h:.]?\s*(\d{2})?/i);
+  if(!m)return null;
+  const a=+m[1],b=+m[3];if(a>24||b>24)return null;
+  return {debut:String(a).padStart(2,"0")+":"+(m[2]||"00"),fin:String(b).padStart(2,"0")+":"+(m[4]||"00")};
+}
+function otHours(d,f){if(!d||!f)return 0;const [a,b]=d.split(":").map(Number),[c,e]=f.split(":").map(Number);let h=(c*60+e-(a*60+b))/60;if(h<0)h+=24;return h}
+
+// Lecture d'un fichier Excel / CSV -> {headers, rows (objets)}
+async function otReadTable(file){
+  const ok=await loadXLSX();if(!ok)throw new Error("Lecteur Excel indisponible (connexion ?)");
+  const buf=await file.arrayBuffer();
+  const wb=XLSX.read(buf,{type:"array",cellDates:true});
+  let best=null;
+  wb.SheetNames.forEach(n=>{const a=XLSX.utils.sheet_to_json(wb.Sheets[n],{header:1,raw:true,defval:""});if(!best||a.length>best.length)best=a});
+  if(!best||!best.length)throw new Error("Fichier vide");
+  let h=0;for(let i=0;i<Math.min(15,best.length);i++){if(best[i].filter(c=>typeof c==="string"&&c.trim()).length>=2){h=i;break}}
+  const headers=best[h].map((c,i)=>String(c instanceof Date?otIso(c):c).trim()||("Colonne "+(i+1)));
+  const rows=best.slice(h+1).filter(r=>r.some(c=>c!==""&&c!=null)).map(r=>{const o={};headers.forEach((k,i)=>o[k]=r[i]==null?"":r[i]);return o});
+  return {headers,rows};
+}
+function otCol(headers,pats){for(const p of pats){const i=headers.findIndex(h=>p.test(otNorm(h)));if(i>=0)return headers[i]}return null}
+
+// Retrouve un club du cluster dans un texte (code KP ou nom)
+function otFindClub(text){
+  const n=otNorm(text);if(!n)return "";
+  const clubs=DATA.clubs||[];
+  for(const c of clubs){const d=(c.code||"").replace(/\D/g,"");if(d&&new RegExp("(^|\\D)"+d+"(\\D|$)").test(n))return c.name}
+  for(const c of clubs){if(n.includes(otNorm(c.name)))return c.name}
+  const first=c=>otNorm(c.name).split(/[\s-]/)[0];
+  const ordre=[...clubs].sort((a,b)=>{const ia=clubs.some(x=>x!==a&&otNorm(x.name).includes(first(a)))?1:0,ib=clubs.some(x=>x!==b&&otNorm(x.name).includes(first(b)))?1:0;return ia-ib});
+  for(const c of ordre){if(new RegExp("\\b"+first(c)+"\\b").test(n))return c.name}
+  return "";
+}
+// Retrouve un agent de l'équipe à partir d'un nom écrit autrement
+function otMatchAgent(raw){
+  const t=otNorm(raw).replace(/[^a-z ]/g," ").split(" ").filter(x=>x.length>1);if(!t.length)return null;
+  let best=null,score=0;
+  (DATA.team||[]).forEach(a=>{
+    const u=otNorm(a.name).replace(/[^a-z ]/g," ").split(" ").filter(x=>x.length>1);
+    const commun=t.filter(x=>u.includes(x)).length;
+    const s=commun===t.length&&commun===u.length?3:commun>=2?2:commun===1&&(t.length===1||u.length===1)?1:0;
+    if(s>score){score=s;best=a}
+  });
+  return best;
+}
+
+// Stockage
+function otXS(){if(!DATA.xurrent)DATA.xurrent={defaut:3,delais:{},lastImport:"",lastAlert:""};if(!DATA.xurrent.delais)DATA.xurrent.delais={};return DATA.xurrent}
+function otAG(){if(!DATA.agendas)DATA.agendas={outlook:{events:[],last:""},workday:{shifts:[],last:"",fichier:""},smartsheet:{cols:[],rows:[],key:"",last:"",fichier:""},changes:[],outlookToCal:true};return DATA.agendas}
+function otDocs(){if(!DATA.docs)DATA.docs={modeles:[],generes:[]};return DATA.docs}
+
+// ═══════════════════════════════════════════════════════════════════════
+// 1. TICKETS XURRENT + RELANCES PAR CLUB
+// ═══════════════════════════════════════════════════════════════════════
+function otTkKey(n){return String(n||"").replace(/[#\s]/g,"").toLowerCase()}
+function otTkStatus(s){
+  const n=otNorm(s);
+  if(/(clotur|ferm|closed|resolu|solved|complet|termin|done|annul|cancel|rejet)/.test(n))return "termine";
+  if(/(attente|waiting|pending|suspend|hold)/.test(n))return "attente";
+  if(/(planifi|scheduled)/.test(n))return "planifie";
+  if(/(cours|progress|assign|affect|traitement|accept)/.test(n))return "encours";
+  return "ouvert";
+}
+function otTkPrio(s){const n=otNorm(s);if(/(urgent|critique|critical|haute|high|eleve|^1|top)/.test(n))return "haute";if(/(basse|low|faible|^4|^5)/.test(n))return "basse";return "normale"}
+function otLastRelance(t){const fs=(DATA.followups||[]).filter(f=>f.ticketId===t.id).map(f=>f.date).filter(Boolean).sort();return fs.length?fs[fs.length-1]:(t.dateCreated||"")}
+function otDelai(club){const s=otXS();const v=s.delais[club];return Math.max(1,+(v!=null&&v!==""?v:(s.defaut||3)))}
+function otARelancer(){
+  const today=otToday();
+  return (DATA.tickets||[]).filter(t=>t.status!=="termine").map(t=>{const last=otLastRelance(t);const j=last?otDaysBetween(last,today):null;return {t,last,j,due:j==null||j>=otDelai(t.club)}});
+}
+window.otXurrentImport=function(){
+  otPickFile(".xlsx,.xls,.csv",async f=>{
+    try{
+      const {headers,rows}=await otReadTable(f);
+      const c={
+        num:otCol(headers,[/^(n|no|num|numero|id|ref)\b/,/(request|demande|ticket|requete).*(id|n|no|num)/,/^(request|demande|ticket|requete)$/,/(numero|reference|identifiant)/]),
+        titre:otCol(headers,[/(subject|sujet|titre|objet|summary|resume|intitule)/]),
+        statut:otCol(headers,[/(statut|status|etat)/]),
+        site:otCol(headers,[/(club|site|location|lieu|emplacement|etablissement|batiment|magasin|store)/,/(organisation|organization|service|customer|client)/]),
+        cree:otCol(headers,[/(cree|created|creation|submitted|registered|ouverture|date d.ouverture)/,/^date/]),
+        prio:otCol(headers,[/(priorit|impact|urgence)/]),
+        desc:otCol(headers,[/(description|detail|note|commentaire)/]),
+        qui:otCol(headers,[/(assign|affect|equipe|team|fournisseur|supplier|intervenant|prestataire|groupe)/])
+      };
+      if(!c.num){showModal(`<div class="form-title">⚠ Colonne du numéro introuvable</div><p style="font-size:13px">Je n'ai pas trouvé la colonne du numéro de ticket dans « ${otEsc(f.name)} ». Colonnes lues :</p><div style="font-size:12px;background:#F9FAFB;padding:10px;border-radius:8px;margin:8px 0">${headers.map(otEsc).join(" · ")}</div><p style="font-size:12px;color:#6B7280">Envoie ce fichier à Claude pour qu'il adapte l'import.</p><div class="form-actions"><button class="form-submit" onclick="closeModal()">OK</button></div>`);return}
+      const lignes=rows.map(r=>{
+        const num=String(r[c.num]||"").trim();if(!num)return null;
+        const titre=String(c.titre?r[c.titre]:"").trim();
+        const texte=[c.site?r[c.site]:"",titre,c.desc?r[c.desc]:""].join(" ");
+        return {num,key:otTkKey(num),titre:titre||("Ticket "+num),statut:otTkStatus(c.statut?r[c.statut]:""),statutBrut:String(c.statut?r[c.statut]:""),club:otFindClub(texte),cree:otParseDate(c.cree?r[c.cree]:"")||otToday(),prio:otTkPrio(c.prio?r[c.prio]:""),desc:String(c.desc?r[c.desc]:"").slice(0,500),qui:String(c.qui?r[c.qui]:"").slice(0,120)};
+      }).filter(Boolean);
+      const exist=new Map((DATA.tickets||[]).map(t=>[otTkKey(t.number),t]));
+      const nouveaux=lignes.filter(l=>!exist.has(l.key)),maj=lignes.filter(l=>exist.has(l.key)&&exist.get(l.key).status!==l.statut);
+      const horsCluster=lignes.filter(l=>!l.club);
+      window._otTkPending=lignes;
+      showModal(`<div class="form-title">📥 Import Xurrent — ${otEsc(f.name)}</div>
+        <div style="font-size:13px;line-height:1.7">
+          <div>✅ <strong>${lignes.length}</strong> tickets lus</div>
+          <div>🆕 <strong>${nouveaux.length}</strong> nouveaux · 🔄 <strong>${maj.length}</strong> changements de statut</div>
+          <div>${horsCluster.length?`⚠ <strong>${horsCluster.length}</strong> sans club du cluster reconnu (ils seront importés « Sans club », tu pourras les affecter)`:"✓ Tous rattachés à un club"}</div>
+        </div>
+        <div style="font-size:11px;color:#6B7280;margin-top:10px">Colonnes utilisées : n° = ${otEsc(c.num)}${c.titre?" · titre = "+otEsc(c.titre):""}${c.statut?" · statut = "+otEsc(c.statut):""}${c.site?" · club = "+otEsc(c.site):""}${c.cree?" · date = "+otEsc(c.cree):""}</div>
+        <label style="display:flex;gap:8px;align-items:center;font-size:12px;margin-top:10px"><input type="checkbox" id="otTkHors" ${horsCluster.length>lignes.length/2?"":"checked"}> Importer aussi les tickets sans club reconnu</label>
+        <div class="form-actions"><button class="form-cancel" onclick="closeModal()">Annuler</button><button class="form-submit" onclick="otXurrentApply()">Importer</button></div>`);
+      window._otTkFile=f.name;
+    }catch(e){showToast("⚠ "+e.message)}
+  });
+};
+window.otXurrentApply=function(){
+  const lignes=window._otTkPending||[];const hors=document.getElementById("otTkHors")?.checked;
+  if(!DATA.tickets)DATA.tickets=[];
+  let n=0,m=0;const changes=[],rouverts=[];
+  lignes.forEach(l=>{
+    if(!l.club&&!hors)return;
+    const t=DATA.tickets.find(x=>otTkKey(x.number)===l.key);
+    if(t){
+      if(t.status==="termine"&&l.statut!=="termine"){if(t.xurrentStatut!==l.statutBrut)rouverts.push(t.number)}
+      else if(t.status!==l.statut){changes.push((t.number)+" : "+t.status+" → "+l.statut);t.status=l.statut;m++}
+      if(!t.club&&l.club)t.club=l.club;
+      t.source=t.source||"xurrent";t.xurrentStatut=l.statutBrut;
+    }else{
+      DATA.tickets.push({id:nextId(DATA.tickets),number:"#"+l.num.replace(/^#/,""),ref:l.titre,club:l.club,salle:"Non affecté",title:l.titre,description:l.desc,intervenant:l.qui,priority:l.prio,status:l.statut,dateCreated:l.cree,dateTarget:"",source:"xurrent",xurrentStatut:l.statutBrut});n++;
+    }
+  });
+  otXS().lastImport=new Date().toISOString();
+  logChange("Import Xurrent ("+(window._otTkFile||"fichier")+") : "+n+" nouveaux, "+m+" statuts mis à jour");
+  if(changes.length)addNotification("🎫 Xurrent : "+changes.length+" statut(s) modifié(s)",changes.slice(0,5).join(" · "),"info");
+  if(rouverts.length)addNotification("🎫 Clôturé ici, encore ouvert dans Xurrent",rouverts.join(", ")+" : pense à le clôturer aussi dans Xurrent","info");
+  closeModal();saveData();render();showToast("✓ "+n+" nouveaux tickets, "+m+" mis à jour");
+};
+window.otSetDelai=function(club,v){const s=otXS();if(club==="__defaut")s.defaut=Math.max(1,+v||3);else s.delais[club]=v===""?"":Math.max(1,+v||1);saveData();render()};
+window.otRelance=function(id){
+  const t=(DATA.tickets||[]).find(x=>x.id===id);if(!t)return;
+  if(!DATA.followups)DATA.followups=[];
+  DATA.followups.forEach(f=>{if(f.ticketId===id&&!f.done)f.done=true});
+  DATA.followups.push({id:Date.now(),ticketId:id,action:"Relance (suivi par club)",contact:t.intervenant||"",date:otToday(),nextRelance:otAddDays(otToday(),otDelai(t.club)),done:false});
+  otSave("Relance ticket "+t.number+" — "+otKP(t.club));showToast("✓ Relance notée, prochaine dans "+otDelai(t.club)+" j");
+};
+window.otTkClub=function(id,club){const t=(DATA.tickets||[]).find(x=>x.id===id);if(!t)return;t.club=club;otSave("Ticket "+t.number+" affecté à "+club)};
+window.otTkClore=function(id){const t=(DATA.tickets||[]).find(x=>x.id===id);if(!t)return;t.status="termine";(DATA.followups||[]).forEach(f=>{if(f.ticketId===id)f.done=true});otSave("Ticket "+t.number+" clôturé")};
+function otMailRelance(t){
+  const sujet=otKP(t.club)+" — Relance ticket "+t.number;
+  const corps="Bonjour,\n\nJe me permets de revenir vers vous concernant la demande "+t.number+" ouverte le "+otFr(t.dateCreated)+" pour le club "+otKP(t.club)+" :\n« "+(t.title||"")+" »\n\nPourriez-vous m'indiquer où en est le traitement et la date d'intervention prévue ?\n\nMerci d'avance,\n\nLaurent Virama\nCluster Manager";
+  return {sujet,corps};
+}
+window.otMail=function(id){
+  const t=(DATA.tickets||[]).find(x=>x.id===id);if(!t)return;const {sujet,corps}=otMailRelance(t);
+  window._otMail={sujet,corps};
+  showModal(`<div class="form-title">✉ Mail de relance</div>
+    <div class="form-group"><label class="form-label">Objet</label><input class="form-input" value="${otEsc(sujet)}" readonly></div>
+    <div class="form-group"><label class="form-label">Message</label><textarea class="form-textarea" style="min-height:200px" readonly>${otEsc(corps)}</textarea></div>
+    <div class="form-actions"><button class="form-cancel" onclick="closeModal()">Fermer</button><button class="btn-secondary" onclick="otCopy(_otMail.sujet+'\\n\\n'+_otMail.corps)">📋 Copier</button><a class="form-submit" style="text-decoration:none;text-align:center" href="mailto:?subject=${encodeURIComponent(sujet)}&body=${encodeURIComponent(corps)}">Ouvrir dans la messagerie</a></div>`);
+};
+window.otTkExport=async function(){
+  if(!await loadXLSX())return;
+  const today=otToday();
+  const rows=[["KP","Club","N° ticket","Titre","Statut","Statut Xurrent","Créé le","Dernière relance","Jours depuis","Délai club (j)","À relancer","Intervenant"]];
+  otARelancer().sort((a,b)=>(a.t.club||"").localeCompare(b.t.club||"")).forEach(x=>rows.push([otKPnum(x.t.club),x.t.club||"Sans club",x.t.number,x.t.title,x.t.status,x.t.xurrentStatut||"",otFr(x.t.dateCreated),otFr(x.last),x.j==null?"":x.j,otDelai(x.t.club),x.due?"OUI":"non",x.t.intervenant||""]));
+  const ws=XLSX.utils.aoa_to_sheet(rows);ws["!cols"]=[{wch:6},{wch:22},{wch:12},{wch:40},{wch:10},{wch:14},{wch:11},{wch:14},{wch:8},{wch:10},{wch:10},{wch:20}];
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,"Tickets ouverts");
+  XLSX.writeFile(wb,"Tickets_ouverts_"+today+".xlsx");showToast("📊 Export Excel prêt");
+};
+function otRenderXurrent(){
+  const s=otXS();const liste=otARelancer();
+  const due=liste.filter(x=>x.due);
+  const clubs=[...(DATA.clubs||[]).map(c=>c.name),""];
+  const cartes=clubs.map(club=>{
+    const l=liste.filter(x=>(x.t.club||"")===club);if(!l.length&&!club)return "";
+    const d=l.filter(x=>x.due);
+    return `<div class="panel" style="margin-bottom:12px;${d.length?"border-left:4px solid #FE7F00":""}">
+      <div class="panel-header"><span class="panel-title">${otEsc(club?otKP(club):"Sans club reconnu")}</span>
+        <span style="display:flex;gap:8px;align-items:center;font-size:12px;color:#6B7280">${l.length} ouvert(s) · ${d.length?`<strong style="color:#C2410C">${d.length} à relancer</strong>`:"à jour"}
+        ${club?`· relance tous les <input type="number" min="1" max="30" value="${s.delais[club]!=null&&s.delais[club]!==""?s.delais[club]:""}" placeholder="${s.defaut||3}" style="width:46px;padding:3px;border:1px solid #E5E7EB;border-radius:6px" data-c="${otEsc(club)}" onchange="otSetDelai(this.dataset.c,this.value)"> j`:""}</span></div>
+      ${l.length?`<div style="overflow-x:auto"><table class="data-table"><thead><tr><th>N°</th><th>Titre</th><th>Statut</th><th>Créé</th><th>Dernière relance</th><th></th></tr></thead><tbody>
+      ${l.sort((a,b)=>(b.due-a.due)||((b.j||0)-(a.j||0))).map(x=>`<tr style="${x.due?"background:#FFF7ED":""}"><td><strong>${otEsc(x.t.number)}</strong>${x.t.source==="xurrent"?' <span class="badge" style="background:#EEF2FF;color:#4338CA">Xurrent</span>':""}</td><td>${otEsc(x.t.title)}</td><td>${otEsc(x.t.xurrentStatut||x.t.status)}</td><td>${otFr(x.t.dateCreated)}</td><td>${otFr(x.last)}${x.j!=null?` <span style="color:${x.due?"#C2410C":"#6B7280"}">(${x.j} j)</span>`:""}</td>
+        <td style="white-space:nowrap">${!club?`<select class="form-select" style="font-size:11px;padding:3px;max-width:120px;display:inline-block" onchange="otTkClub(${x.t.id},this.value)"><option value="">Affecter…</option>${clubOpts()}</select> `:""}<button class="btn-secondary" style="font-size:11px" onclick="otRelance(${x.t.id})">✓ Relancé</button> <button class="btn-secondary" style="font-size:11px" onclick="otMail(${x.t.id})">✉</button> <button class="btn-secondary" style="font-size:11px" title="Clôturer" onclick="otTkClore(${x.t.id})">🏁</button></td></tr>`).join("")}
+      </tbody></table></div>`:'<div class="empty-state" style="padding:14px;color:#16A34A">✓ Aucun ticket ouvert</div>'}
+    </div>`;
+  }).join("");
+  return `<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">🎫 Tickets Xurrent & relances par club</span>
+      <span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn-add" onclick="otXurrentImport()">📥 Importer l'export Xurrent</button><button class="btn-secondary" onclick="otTkExport()">📊 Exporter en Excel</button></span></div>
+    <div style="padding:12px 20px;font-size:13px;color:#374151;line-height:1.6">
+      ${due.length?`<strong style="color:#C2410C">${due.length} ticket(s) à relancer aujourd'hui.</strong>`:"✓ Aucun ticket à relancer aujourd'hui."}
+      Dernier import : ${s.lastImport?fmtDate(s.lastImport):"jamais"}. Délai par défaut : <input type="number" min="1" max="30" value="${s.defaut||3}" style="width:46px;padding:3px;border:1px solid #E5E7EB;border-radius:6px" onchange="otSetDelai('__defaut',this.value)"> jours entre deux relances.
+      <div style="font-size:11px;color:#6B7280;margin-top:4px">Dans Xurrent, exporte la liste de tes demandes (Excel ou CSV) puis importe-la ici : nouveaux tickets ajoutés, statuts mis à jour, club reconnu par son code KP ou son nom. Une alerte arrive chaque matin s'il y a des relances à faire.</div>
+    </div></div>${cartes}`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// 2. AGENDAS & IMPORTS (Outlook .ics, Workday, Smartsheet) + changements
+// ═══════════════════════════════════════════════════════════════════════
+function otIcsText(v){return String(v||"").replace(/\\n/gi,"\n").replace(/\\,/g,",").replace(/\\;/g,";").replace(/\\\\/g,"\\")}
+function otIcsDate(v){const m=String(v||"").match(/^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})?(Z)?)?/);if(!m)return null;if(!m[4])return new Date(+m[1],m[2]-1,+m[3]);if(m[7])return new Date(Date.UTC(+m[1],m[2]-1,+m[3],+m[4],+m[5],+(m[6]||0)));return new Date(+m[1],m[2]-1,+m[3],+m[4],+m[5],+(m[6]||0))}
+function otParseICS(text){
+  const lines=String(text).replace(/\r?\n[ \t]/g,"").split(/\r?\n/);
+  const evs=[];let cur=null;
+  for(const l of lines){
+    if(l==="BEGIN:VEVENT"){cur={exdates:[]};continue}
+    if(l==="END:VEVENT"){if(cur)evs.push(cur);cur=null;continue}
+    if(!cur)continue;
+    const i=l.indexOf(":");if(i<0)continue;
+    const left=l.slice(0,i),val=l.slice(i+1);const parts=left.split(";");const name=parts[0].toUpperCase();
+    const P={};parts.slice(1).forEach(p=>{const j=p.indexOf("=");if(j>0)P[p.slice(0,j).toUpperCase()]=p.slice(j+1)});
+    if(name==="UID")cur.uid=val;
+    else if(name==="SUMMARY")cur.title=otIcsText(val);
+    else if(name==="LOCATION")cur.location=otIcsText(val);
+    else if(name==="DTSTART"){cur.start=otIcsDate(val);cur.allDay=P.VALUE==="DATE"||/^\d{8}$/.test(val)}
+    else if(name==="DTEND")cur.end=otIcsDate(val);
+    else if(name==="RRULE")cur.rrule=val;
+    else if(name==="EXDATE")val.split(",").forEach(v=>{const d=otIcsDate(v);if(d)cur.exdates.push(otIso(d))});
+    else if(name==="STATUS")cur.status=val.toUpperCase();
+    else if(name==="RECURRENCE-ID")cur.recurId=otIcsDate(val);
+  }
+  return evs;
+}
+function otExpandEvent(ev,from,to){
+  const out=[];if(!ev.start||ev.status==="CANCELLED")return out;
+  const dur=ev.end?ev.end-ev.start:(ev.allDay?864e5:36e5);
+  const push=d=>{const iso=otIso(d);if(ev.exdates.includes(iso))return;if(d>=from&&d<=to)out.push({key:(ev.uid||ev.title)+"|"+iso,title:ev.title||"(sans titre)",date:iso,time:ev.allDay?"":otHM(d),end:ev.allDay?"":otHM(new Date(d.getTime()+dur)),location:ev.location||"",allDay:!!ev.allDay})};
+  if(!ev.rrule||ev.recurId){push(ev.start);return out}
+  const R={};ev.rrule.split(";").forEach(p=>{const [k,v]=p.split("=");R[k]=v});
+  const interval=Math.max(1,+(R.INTERVAL||1)),count=R.COUNT?+R.COUNT:null;
+  const until=R.UNTIL?otIcsDate(R.UNTIL):null;const limit=until&&until<to?until:to;
+  const s=new Date(ev.start);let n=0;
+  if(R.FREQ==="DAILY"){for(let d=new Date(s);d<=limit&&(count==null||n<count);d.setDate(d.getDate()+interval)){n++;push(new Date(d))}}
+  else if(R.FREQ==="WEEKLY"){
+    const codes=["SU","MO","TU","WE","TH","FR","SA"];
+    const days=(R.BYDAY?R.BYDAY.split(",").map(x=>codes.indexOf(x.slice(-2))).filter(x=>x>=0):[s.getDay()]).sort((a,b)=>((a+6)%7)-((b+6)%7));
+    const w0=new Date(s);w0.setDate(w0.getDate()-((w0.getDay()+6)%7));
+    outer:for(let w=new Date(w0);w<=limit;w.setDate(w.getDate()+7*interval)){
+      for(const dd of days){const d=new Date(w);d.setDate(w.getDate()+((dd+6)%7));d.setHours(s.getHours(),s.getMinutes(),0,0);if(d<s)continue;if(d>limit)break outer;if(count!=null&&n>=count)break outer;n++;push(d)}
+    }
+  }
+  else if(R.FREQ==="MONTHLY"&&!R.BYDAY){for(let d=new Date(s);d<=limit&&(count==null||n<count);d.setMonth(d.getMonth()+interval)){n++;push(new Date(d))}}
+  else if(R.FREQ==="YEARLY"){for(let d=new Date(s);d<=limit&&(count==null||n<count);d.setFullYear(d.getFullYear()+interval)){n++;push(new Date(d))}}
+  else push(ev.start);
+  return out;
+}
+function otDiff(oldArr,newArr,sig,label,fromIso){
+  const o=new Map(oldArr.map(x=>[x.key,x])),n=new Map(newArr.map(x=>[x.key,x]));const ch=[];
+  n.forEach((v,k)=>{if((v.date||"")<fromIso)return;const p=o.get(k);if(!p)ch.push({t:"ajout",txt:label(v)});else if(sig(p)!==sig(v))ch.push({t:"modif",txt:label(p)+" → "+label(v)})});
+  o.forEach((v,k)=>{if((v.date||"")<fromIso)return;if(!n.has(k))ch.push({t:"suppr",txt:label(v)})});
+  return ch;
+}
+function otRecordChanges(source,ch){
+  if(!ch.length)return;
+  const ag=otAG();ag.changes.unshift({date:new Date().toISOString(),source,items:ch.slice(0,60),total:ch.length,lu:false});
+  if(ag.changes.length>30)ag.changes=ag.changes.slice(0,30);
+  const icone={ajout:"➕",modif:"✏️",suppr:"➖"};
+  addNotification("🔔 "+source+" : "+ch.length+" changement(s)",ch.slice(0,4).map(c=>icone[c.t]+" "+c.txt).join(" · "),ch.some(c=>c.t!=="ajout")?"reminder":"info");
+}
+window.otImportOutlook=function(){
+  otPickFile(".ics,text/calendar",async f=>{
+    try{
+      const text=await f.text();const evs=otParseICS(text);
+      if(!evs.length){showToast("⚠ Aucun événement trouvé dans ce fichier");return}
+      const from=new Date();from.setDate(from.getDate()-7);from.setHours(0,0,0,0);
+      const to=new Date();to.setDate(to.getDate()+60);to.setHours(23,59,59,0);
+      const overrides=evs.filter(e=>e.recurId);
+      let occ=[];evs.filter(e=>!e.recurId).forEach(e=>occ=occ.concat(otExpandEvent(e,from,to)));
+      overrides.forEach(o=>{const k=(o.uid||o.title)+"|"+otIso(o.recurId);occ=occ.filter(x=>x.key!==k);if(o.status!=="CANCELLED")occ=occ.concat(otExpandEvent({...o,recurId:null,rrule:null},from,to).map(x=>({...x,key:k})))});
+      occ.sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+      if(occ.length>800)occ=occ.slice(0,800);
+      const ag=otAG();const old=ag.outlook.events||[];
+      const ch=ag.outlook.last?otDiff(old,occ,x=>x.time+"|"+x.end+"|"+x.title+"|"+x.location,x=>otFr(x.date)+(x.time?" "+x.time:"")+" "+x.title,otToday()):[];
+      ag.outlook={events:occ,last:new Date().toISOString(),fichier:f.name};
+      if(ag.outlookToCal!==false)otOutlookVersCalendrier();
+      otRecordChanges("Agenda Outlook",ch);
+      otSave("Import agenda Outlook : "+occ.length+" rendez-vous ("+ch.length+" changement(s))");
+      showToast("✓ "+occ.length+" rendez-vous importés");
+    }catch(e){showToast("⚠ "+e.message)}
+  });
+};
+function otOutlookVersCalendrier(){
+  const ag=otAG();if(!DATA.calEvents)DATA.calEvents=[];
+  DATA.calEvents=DATA.calEvents.filter(e=>e.source!=="outlook");
+  const t=otToday();let i=0;
+  (ag.outlook.events||[]).filter(e=>e.date>=t).forEach(e=>DATA.calEvents.push({id:Date.now()+(i++),title:"📧 "+e.title,date:e.date,time:e.time||"",description:[e.end?"Jusqu'à "+e.end:"",e.location].filter(Boolean).join(" · "),type:"rdv",club:otFindClub(e.title+" "+e.location),alert:false,alertBefore:15,alertPrio:"normale",alertPopup:false,alertWA:false,alertSMS:false,notified:true,source:"outlook"}));
+}
+window.otToggleOutlookCal=function(v){const ag=otAG();ag.outlookToCal=v;if(v)otOutlookVersCalendrier();else DATA.calEvents=(DATA.calEvents||[]).filter(e=>e.source!=="outlook");otSave()};
+
+window.otImportWorkday=function(){
+  otPickFile(".xlsx,.xls,.csv",async f=>{
+    try{
+      const {headers,rows}=await otReadTable(f);
+      const cAgent=otCol(headers,[/(collaborat|salarie|employe|worker|agent|personne|nom complet|full name)/,/^(nom|name)/]);
+      const cDate=otCol(headers,[/^(date|jour|day)/,/(date du|date de travail|work date)/]);
+      const cDeb=otCol(headers,[/(heure de debut|debut|start|prise de poste|^de$|from)/]);
+      const cFin=otCol(headers,[/(heure de fin|^fin|end|^a$|to$)/]);
+      const cPlage=otCol(headers,[/(horaire|shift|creneau|plage|poste|equipe)/]);
+      const cClub=otCol(headers,[/(club|site|lieu|location|emplacement|etablissement|organisation)/]);
+      if(!cAgent){showToast("⚠ Colonne du nom de l'agent introuvable");return}
+      const shifts=[];const inconnus=new Set();
+      const add=(raw,date,debut,fin,clubTxt)=>{
+        if(!date||!debut)return;
+        const a=otMatchAgent(raw);if(!a)inconnus.add(String(raw).trim());
+        const nom=a?a.name.trim():String(raw).trim();
+        shifts.push({key:otNorm(nom)+"|"+date+"|"+shifts.filter(s=>s.agent===nom&&s.date===date).length,agent:nom,agentId:a?a.id:null,club:(a&&a.club)||otFindClub(clubTxt)||"",date,debut,fin:fin||""});
+      };
+      if(cDate){
+        rows.forEach(r=>{const date=otParseDate(r[cDate]);let d=otParseTime(cDeb?r[cDeb]:""),fi=otParseTime(cFin?r[cFin]:"");if((!d||!fi)&&cPlage){const p=otParseRange(r[cPlage]);if(p){d=p.debut;fi=p.fin}}add(r[cAgent],date,d,fi,cClub?r[cClub]:"")});
+      }else{
+        const dateCols=headers.filter(h=>otParseDate(h));
+        if(dateCols.length<2){showToast("⚠ Colonnes de dates introuvables");return}
+        rows.forEach(r=>dateCols.forEach(h=>{const p=otParseRange(r[h]);if(p)add(r[cAgent],otParseDate(h),p.debut,p.fin,cClub?r[cClub]:"")}));
+      }
+      if(!shifts.length){showToast("⚠ Aucun créneau lu dans ce fichier");return}
+      const lo=otAddDays(otToday(),-7),hi=otAddDays(otToday(),60);
+      const garde=shifts.filter(s=>s.date>=lo&&s.date<=hi);
+      const ag=otAG();const old=ag.workday.shifts||[];
+      const ch=ag.workday.last?otDiff(old,garde,x=>x.debut+"-"+x.fin,x=>x.agent+" "+otFr(x.date)+" "+x.debut+"–"+x.fin,otToday()):[];
+      ag.workday={shifts:garde,last:new Date().toISOString(),fichier:f.name,inconnus:[...inconnus].slice(0,30)};
+      otRecordChanges("Planning Workday",ch);
+      otSave("Import planning Workday : "+garde.length+" créneaux ("+ch.length+" changement(s))");
+      showToast("✓ "+garde.length+" créneaux importés"+(inconnus.size?" · "+inconnus.size+" nom(s) non reconnu(s)":""));
+    }catch(e){showToast("⚠ "+e.message)}
+  });
+};
+window.otImportSmartsheet=function(){
+  otPickFile(".xlsx,.xls,.csv",async f=>{
+    try{
+      const {headers,rows}=await otReadTable(f);
+      const cols=headers.slice(0,20);
+      let key=otCol(cols,[/^(id|n|no|numero|ref|reference)$/,/(row id|identifiant)/,/(agent|collaborat|nom)/])||cols[0];
+      const vals=rows.map(r=>String(r[key]??"").trim());
+      if(new Set(vals).size<vals.length*0.9)key=cols.find(c=>{const v=rows.map(r=>String(r[c]??"").trim());return v.every(x=>x)&&new Set(v).size===v.length})||key;
+      const cell=v=>v instanceof Date?otFr(otIso(v)):String(v??"").slice(0,300);
+      const lignes=rows.slice(0,600).map((r,i)=>{const o={};cols.forEach(c=>o[c]=cell(r[c]));return {key:String(r[key]??"").trim()||("ligne "+(i+1)),date:"",cells:o}});
+      const ag=otAG();const old=ag.smartsheet.rows||[];
+      const ch=ag.smartsheet.last?otDiff(old,lignes,x=>JSON.stringify(x.cells),x=>x.key+" ("+cols.filter(c=>c!==key).map(c=>x.cells[c]).filter(Boolean).slice(0,3).join(" · ")+")",""):[];
+      ch.forEach(c=>{if(c.t==="modif"){const k=c.txt.split(" (")[0];const a=old.find(x=>x.key===k),b=lignes.find(x=>x.key===k);if(a&&b){const diffs=cols.filter(col=>a.cells[col]!==b.cells[col]);c.txt=k+" : "+diffs.map(col=>col+" « "+(a.cells[col]||"vide")+" » → « "+(b.cells[col]||"vide")+" »").slice(0,3).join(", ")}}});
+      ag.smartsheet={cols,rows:lignes,key,last:new Date().toISOString(),fichier:f.name,total:rows.length};
+      if(JSON.stringify(ag.smartsheet).length>350000){ag.smartsheet.rows=lignes.slice(0,200);showToast("⚠ Fichier volumineux : 200 premières lignes gardées")}
+      otRecordChanges("Smartsheet",ch);
+      otSave("Import Smartsheet ("+f.name+") : "+lignes.length+" lignes ("+ch.length+" changement(s))");
+      showToast("✓ "+lignes.length+" lignes Smartsheet importées");
+    }catch(e){showToast("⚠ "+e.message)}
+  });
+};
+window.otChangesLus=function(){otAG().changes.forEach(c=>c.lu=true);otSave()};
+window.otSsFiltre=function(v){window._otSsQ=v;render();setTimeout(()=>{const i=document.getElementById("otSsQ");if(i){i.focus();i.setSelectionRange(v.length,v.length)}},0)};
+function otRenderAgendas(){
+  const ag=otAG();const t=otToday();
+  const nonLus=ag.changes.filter(c=>!c.lu);
+  const icone={ajout:"➕",modif:"✏️",suppr:"➖"};
+  const changes=ag.changes.length?`<div class="panel" style="margin-bottom:14px;${nonLus.length?"border-left:4px solid #FE7F00":""}"><div class="panel-header"><span class="panel-title">🔔 Changements détectés</span>${nonLus.length?`<button class="btn-secondary" onclick="otChangesLus()">Tout marquer comme vu</button>`:""}</div>
+    <div style="padding:10px 20px;max-height:260px;overflow-y:auto">${ag.changes.slice(0,10).map(c=>`<div style="margin-bottom:10px;${c.lu?"opacity:.6":""}"><div style="font-size:12px;font-weight:600">${otEsc(c.source)} · ${fmtDate(c.date)} · ${c.total} changement(s)</div>${c.items.slice(0,8).map(i=>`<div style="font-size:12px;color:#374151">${icone[i.t]} ${otEsc(i.txt)}</div>`).join("")}${c.total>8?`<div style="font-size:11px;color:#6B7280">… et ${c.total-8} autre(s)</div>`:""}</div>`).join("")}</div></div>`:"";
+  // Outlook : 14 prochains jours
+  const ev=(ag.outlook.events||[]).filter(e=>e.date>=t&&e.date<=otAddDays(t,14));
+  const parJour={};ev.forEach(e=>(parJour[e.date]=parJour[e.date]||[]).push(e));
+  const outlook=`<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">📧 Agenda Outlook</span><button class="btn-add" onclick="otImportOutlook()">📥 Importer un fichier .ics</button></div>
+    <div style="padding:10px 20px;font-size:12px;color:#6B7280">Dernier import : ${ag.outlook.last?fmtDate(ag.outlook.last)+" ("+otEsc(ag.outlook.fichier||"")+")":"jamais"} · <label><input type="checkbox" ${ag.outlookToCal!==false?"checked":""} onchange="otToggleOutlookCal(this.checked)"> Afficher aussi dans l'onglet Calendrier</label>
+    <div style="margin-top:4px">Dans Outlook : Fichier → Enregistrer le calendrier (ou Calendrier → Partager → Publier, lien .ics), puis importe le fichier ici. Ré-importe quand tu veux : les rendez-vous ajoutés, déplacés ou supprimés te sont signalés.</div></div>
+    ${Object.keys(parJour).length?`<div style="padding:0 20px 14px">${Object.keys(parJour).sort().map(d=>`<div style="margin-top:8px"><div style="font-size:12px;font-weight:700;text-transform:capitalize">${otJour(d)}</div>${parJour[d].map(e=>`<div style="font-size:13px;padding:3px 0 3px 10px;border-left:3px solid #FE7F00;margin-top:3px">${e.allDay?"Journée":otEsc(e.time)+(e.end?"–"+otEsc(e.end):"")} · <strong>${otEsc(e.title)}</strong>${e.location?` <span style="color:#6B7280">· ${otEsc(e.location)}</span>`:""}</div>`).join("")}</div>`).join("")}</div>`:'<div class="empty-state" style="padding:14px">Aucun rendez-vous sur les 14 prochains jours</div>'}</div>`;
+  // Workday : 7 prochains jours par club
+  const sh=(ag.workday.shifts||[]);const jours=[...Array(7)].map((_,i)=>otAddDays(t,i));const suivi=c=>jours.filter(j=>sh.some(s=>s.club===c&&s.date===j)).length>=3;
+  const clubs=(DATA.clubs||[]).map(c=>c.name);
+  const grille=sh.length?`<div style="overflow-x:auto;padding:0 12px 14px"><table class="data-table"><thead><tr><th>Club</th>${jours.map(j=>`<th style="text-transform:capitalize">${new Date(j+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"short",day:"numeric"})}</th>`).join("")}</tr></thead><tbody>
+    ${clubs.concat(sh.some(s=>!s.club)?[""]:[]).map(c=>`<tr><td><strong>${otEsc(c?otKP(c):"Club inconnu")}</strong></td>${jours.map(j=>{const l=sh.filter(s=>(s.club||"")===c&&s.date===j);return `<td style="font-size:11px;vertical-align:top;${!l.length&&suivi(c)?"background:#FEF2F2":""}">${l.map(s=>`<div>${otEsc(s.agent.split(" ")[0])} ${otEsc(s.debut)}–${otEsc(s.fin)}</div>`).join("")||(suivi(c)?'<span style="color:#DC2626">personne</span>':"")}</td>`}).join("")}</tr>`).join("")}
+    </tbody></table></div>`:'<div class="empty-state" style="padding:14px">Aucun planning importé</div>';
+  const workday=`<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">👥 Planning Workday des agents</span><button class="btn-add" onclick="otImportWorkday()">📥 Importer l'export Workday</button></div>
+    <div style="padding:10px 20px;font-size:12px;color:#6B7280">Dernier import : ${ag.workday.last?fmtDate(ag.workday.last)+" ("+otEsc(ag.workday.fichier||"")+")":"jamais"}. Exporte le planning de ton équipe depuis Workday en Excel (une ligne par créneau, ou une colonne par jour) : chaque nouvel import compare avec le précédent et te notifie les créneaux ajoutés, modifiés ou supprimés.
+    ${(ag.workday.inconnus||[]).length?`<div style="color:#C2410C;margin-top:4px">Noms non reconnus dans l'équipe : ${ag.workday.inconnus.map(otEsc).join(", ")}</div>`:""}</div>${grille}</div>`;
+  // Smartsheet
+  const q=otNorm(window._otSsQ||"");const ss=ag.smartsheet;
+  const lignes=(ss.rows||[]).filter(r=>!q||otNorm(Object.values(r.cells).join(" ")).includes(q));
+  const smartsheet=`<div class="panel"><div class="panel-header"><span class="panel-title">📋 Extraction Smartsheet</span><button class="btn-add" onclick="otImportSmartsheet()">📥 Importer l'extraction</button></div>
+    <div style="padding:10px 20px;font-size:12px;color:#6B7280">Dernier import : ${ss.last?fmtDate(ss.last)+" ("+otEsc(ss.fichier||"")+", "+(ss.rows||[]).length+" lignes)":"jamais"}. Dans Smartsheet : Fichier → Exporter → Exporter vers Microsoft Excel, puis importe le fichier ici. Les lignes ajoutées, modifiées ou supprimées depuis le dernier import te sont notifiées.</div>
+    ${(ss.rows||[]).length?`<div style="padding:0 20px 8px"><input id="otSsQ" class="form-input" placeholder="Rechercher dans l'extraction…" value="${otEsc(window._otSsQ||"")}" oninput="otSsFiltre(this.value)"></div><div style="overflow-x:auto;max-height:420px;overflow-y:auto;padding:0 12px 14px"><table class="data-table"><thead><tr>${ss.cols.map(c=>`<th>${otEsc(c)}</th>`).join("")}</tr></thead><tbody>${lignes.slice(0,200).map(r=>`<tr>${ss.cols.map(c=>`<td style="font-size:12px">${otEsc(r.cells[c])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`:""}</div>`;
+  return changes+outlook+workday+smartsheet;
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// 3. MODÈLES & DOSSIERS AGENTS
+// ═══════════════════════════════════════════════════════════════════════
+const OT_FIN_A="Je suis persuadé que vous comprenez l'importance de cette question et que nous pouvons compter sur votre coopération à l'avenir.";
+const OT_FIN_B="Merci de votre compréhension et de votre engagement envers notre équipe.";
+const OT_MODELES=[
+  {id:"wkd_tenue",cat:"feedback",titre:"Feedback WKD — Non-port de la tenue",texte:"Bonjour,\n\nLe {{date}} à {{heure}}, au club {{kp}}, j'ai constaté que vous ne portiez pas la tenue de travail Basic-Fit.\n\nLa tenue vous est fournie par l'entreprise et doit être portée pendant toutes vos heures de travail, comme cela vous a été précisé lors de votre recrutement. Elle permet aux adhérents et aux prospects d'identifier immédiatement l'équipe.\n\n{{precisions}}\n\n"+OT_FIN_A},
+  {id:"wkd_pointage",cat:"feedback",titre:"Feedback WKD — Oubli de pointage",texte:"Bonjour,\n\nLe {{date}}, au club {{kp}}, j'ai constaté que votre pointage n'a pas été effectué ({{precisions}}).\n\nLe pointage est obligatoire à l'arrivée et au départ, avec votre code personnel sur l'ordinateur Workday du club. Il garantit une bonne gestion du temps de travail, la transparence et le calcul correct de votre rémunération.\n\n"+OT_FIN_A},
+  {id:"wkd_telephone",cat:"feedback",titre:"Feedback WKD — Téléphone personnel pendant le shift",texte:"Bonjour,\n\nLe {{date}} à {{heure}}, au club {{kp}}, j'ai constaté une utilisation prolongée de votre téléphone personnel pendant votre shift.\n\nJe comprends que des circonstances personnelles puissent nécessiter un usage ponctuel, tant qu'il n'a pas d'impact sur votre travail. Un usage excessif nuit en revanche à la qualité du service rendu aux adhérents et à l'image du club.\n\n{{precisions}}\n\n"+OT_FIN_A},
+  {id:"wkd_entretien",cat:"feedback",titre:"Feedback WKD — Entretien du club",texte:"Bonjour,\n\nLe {{date}}, au club {{kp}}, j'ai constaté un décalage entre les tâches d'entretien réalisées et ce qui est attendu : {{precisions}}.\n\nL'entretien de la salle et des équipements doit être réalisé selon le planning établi : il conditionne directement l'expérience de nos adhérents.\n\nProchaines étapes : nous allons définir ensemble un plan d'action et je ferai un suivi régulier de sa mise en œuvre.\n\n"+OT_FIN_A},
+  {id:"wkd_local",cat:"feedback",titre:"Feedback WKD — Temps passé dans le local team",texte:"Bonjour,\n\nLe {{date}} à {{heure}}, au club {{kp}}, j'ai constaté que vous étiez resté(e) dans le local team pendant une durée prolongée en dehors de votre temps de pause.\n\nLa présence des agents d'accueil en salle est essentielle pour accueillir, renseigner et accompagner les adhérents. Il est important de garder un juste équilibre entre les temps de pause et la responsabilité professionnelle.\n\n{{precisions}}\n\n"+OT_FIN_B},
+  {id:"wkd_exterieurs",cat:"feedback",titre:"Feedback WKD — Personnes extérieures dans le local team",texte:"Bonjour,\n\nLe {{date}} à {{heure}}, au club {{kp}}, j'ai constaté la présence d'une personne extérieure dans le local team.\n\nL'accès à ce local est réservé aux employés, aux coachs, aux ostéopathes et au personnel d'entretien, pour des raisons de sécurité et de confidentialité. Je comprends que l'intention pouvait être bonne, mais ces règles doivent être respectées.\n\n{{precisions}}\n\n"+OT_FIN_A},
+  {id:"wkd_pmr",cat:"feedback",titre:"Feedback WKD — Sécurité de la porte PMR",texte:"Bonjour,\n\nLe {{date}} à {{heure}}, au club {{kp}}, j'ai constaté que la porte PMR était laissée ouverte.\n\nUne porte PMR ouverte permet à n'importe qui d'entrer sans contrôle d'accès, ce qui a des conséquences directes sur la sécurité des employés et des adhérents.\n\n{{precisions}}\n\n"+OT_FIN_A},
+  {id:"wkd_identifiants",cat:"feedback",titre:"Feedback WKD — Partage des identifiants Workday",texte:"Bonjour,\n\nLe {{date}}, au club {{kp}}, j'ai constaté que vos identifiants Workday avaient été partagés ({{precisions}}).\n\nLe partage des identifiants et des mots de passe est strictement interdit : il expose à des pertes de données et à des accès non autorisés. Il s'agit d'une préoccupation sérieuse.\n\n"+OT_FIN_A},
+  {id:"wkd_retard",cat:"feedback",titre:"Feedback WKD — Retard",texte:"Bonjour,\n\nLe {{date}}, au club {{kp}}, vous êtes arrivé(e) à {{heure}} alors que votre prise de poste était prévue à {{heure_prevue}}.\n\nLa ponctualité est une composante essentielle du travail en équipe : un retard a des conséquences directes sur l'ouverture du club, l'accueil des adhérents et l'organisation de vos collègues. En cas d'imprévu, merci de me prévenir avant l'heure de votre prise de poste.\n\n{{precisions}}\n\n"+OT_FIN_A},
+  {id:"wkd_pause",cat:"feedback",titre:"Feedback WKD — Temps de pause",texte:"Bonjour,\n\nLe {{date}} à {{heure}}, au club {{kp}}, j'ai constaté que ton temps de pause n'a pas été respecté ({{precisions}}).\n\nPour rappel : une pause de 30 minutes payée est prévue pour un shift de 6 heures ou plus. En dessous de 6 heures, il n'y a pas de pause et tu restes à ton poste (une courte pause de 2 minutes pour aller aux toilettes est tolérée).\n\n"+OT_FIN_B},
+  {id:"rh_avertissement",cat:"escalade",titre:"Demande d'avertissement écrit au RH",sujet:"{{kp}} — Demande d'avertissement écrit — {{agent}}",texte:"Bonjour,\n\nJe vous sollicite pour l'établissement d'un avertissement écrit à l'encontre de {{agent}}, au club {{kp}}.\n\nFaits constatés (dernier fait le {{date}}) :\n{{faits}}\n\nFeedbacks Workday déjà réalisés :\n{{historique}}\n\nMalgré ces échanges, le comportement n'a pas évolué. Je reste disponible pour tout complément d'information.\n\nCordialement,\n\n{{cm}}\nCluster Manager"},
+  {id:"consignes",cat:"equipe",titre:"Rappel des consignes à l'équipe",sujet:"{{kp}} — Rappel des consignes",texte:"Bonjour à tous,\n\nJe reviens vers vous pour rappeler quelques consignes importantes au club {{kp}} :\n\n{{consignes}}\n\nCes points sont essentiels pour la qualité de l'accueil et le confort de nos adhérents. Je compte sur chacun d'entre vous.\n\nMerci pour votre engagement,\n\n{{cm}}"},
+  {id:"reunion",cat:"equipe",titre:"Convocation à la réunion d'équipe",sujet:"{{kp}} — Réunion d'équipe du {{date}}",texte:"Bonjour à tous,\n\nJe vous convie à la réunion d'équipe du club {{kp}} le {{date}} à {{heure}}.\n\nOrdre du jour :\n{{ordre_du_jour}}\n\nVotre présence est importante : c'est le moment de faire le point ensemble et de partager vos idées.\n\nÀ bientôt,\n\n{{cm}}"},
+  {id:"bravo",cat:"equipe",titre:"Message de félicitations",sujet:"{{kp}} — Merci !",texte:"Bonjour {{prenom}},\n\nJe tenais à te remercier pour {{motif}}. C'est exactement ce qui fait la différence pour nos adhérents et pour l'équipe.\n\nBravo et merci pour ton engagement,\n\n{{cm}}"},
+  {id:"tenue",cat:"fiche",kind:"tenue",titre:"Fiche de remise de tenue (t-shirts, sweats)",texte:"Fiche de remise de tenue de travail\n\nAgent : {{agent}}\nClub : {{kp}}\nDate : {{date}}\n\nL'agent reconnaît avoir reçu la tenue de travail listée ci-dessous et s'engage à la porter pendant ses heures de travail et à la restituer à la fin de son contrat."}
+];
+const OT_CATS={feedback:"💬 Feedbacks Workday",escalade:"📤 Escalade RH",equipe:"👥 Équipe",fiche:"🗂 Fiches",perso:"⭐ Mes modèles"};
+const OT_LABELS={date:"Date des faits",heure:"Heure",heure_prevue:"Heure de prise de poste prévue",precisions:"Précisions factuelles (facultatif)",faits:"Faits constatés (dates, heures, ce qui a été vu)",consignes:"Consignes à rappeler",ordre_du_jour:"Ordre du jour",motif:"Pour quoi le remercier",prenom:"Prénom"};
+const OT_AUTO=["agent","kp","club","cm","historique","prenom"];
+function otModeles(){return OT_MODELES.concat((otDocs().modeles||[]).map(m=>({...m,cat:"perso"})))}
+function otChamps(m){const s=new Set();((m.sujet||"")+(m.texte||"")).replace(/\{\{(\w+)\}\}/g,(_,k)=>{s.add(k);return ""});return [...s]}
+function otHistorique(agentId){
+  const l=(otDocs().generes||[]).filter(d=>d.agentId===agentId&&d.cat==="feedback").sort((a,b)=>(a.dateFaits||a.date).localeCompare(b.dateFaits||b.date));
+  return l.length?l.map(d=>"- "+otFr(d.dateFaits||d.date)+" : "+d.titre.replace("Feedback WKD — ","")).join("\n"):"- (aucun feedback enregistré dans le dashboard)";
+}
+function otRemplir(m,v){
+  const a=(DATA.team||[]).find(x=>String(x.id)===String(v.agentId));
+  const club=v.club||(a&&a.club)||"";
+  const val={...v,agent:a?a.name.trim():"",prenom:v.prenom||(a?a.name.trim().split(" ")[0]:""),club,kp:otKP(club),cm:"Laurent Virama",historique:a?otHistorique(a.id):""};
+  if(val.date&&/^\d{4}-/.test(val.date))val.date=otFr(val.date);
+  const r=s=>String(s||"").replace(/\{\{(\w+)\}\}/g,(_,k)=>val[k]!=null&&val[k]!==""?val[k]:(k==="precisions"?"":"["+(OT_LABELS[k]||k)+"]")).replace(/\n{3,}/g,"\n\n");
+  return {sujet:r(m.sujet),texte:r(m.texte)};
+}
+window.otDocOuvrir=function(id,agentId){
+  const m=otModeles().find(x=>String(x.id)===String(id));if(!m)return;
+  const champs=otChamps(m).filter(k=>!OT_AUTO.includes(k)||k==="prenom");
+  const besoinAgent=m.cat!=="equipe"||otChamps(m).includes("prenom")||m.kind==="tenue";
+  const teamOpts=(DATA.team||[]).map(a=>`<option value="${a.id}" ${String(a.id)===String(agentId)?"selected":""}>${otEsc(a.name.trim())} — ${otEsc(a.club)}</option>`).join("");
+  window._otDoc={m};
+  showModal(`<div class="form-title">${otEsc(m.titre)}</div>
+    ${besoinAgent?`<div class="form-group"><label class="form-label">Agent</label><select class="form-select" id="otD_agent" onchange="otDocMaj()"><option value="">— choisir —</option>${teamOpts}</select></div>`:`<div class="form-group"><label class="form-label">Club</label><select class="form-select" id="otD_club" onchange="otDocMaj()">${clubOpts()}</select></div>`}
+    ${champs.map(k=>{const lab=OT_LABELS[k]||k.replace(/_/g," ");const long=/(faits|precisions|consignes|ordre|motif)/.test(k);const type=k==="date"?"date":/heure/.test(k)?"time":"text";return `<div class="form-group"><label class="form-label">${otEsc(lab)}</label>${long?`<textarea class="form-textarea" id="otD_${k}" oninput="otDocMaj()" style="min-height:70px"></textarea>`:`<input class="form-input" type="${type}" id="otD_${k}" oninput="otDocMaj()" ${k==="date"?`value="${otToday()}"`:""}>`}</div>`}).join("")}
+    <div id="otD_alertes"></div>
+    <div class="form-group"><label class="form-label">Aperçu (modifiable)</label>${m.sujet?`<input class="form-input" id="otD_sujet" style="margin-bottom:6px">`:""}<textarea class="form-textarea" id="otD_texte" style="min-height:220px;font-size:12.5px"></textarea></div>
+    <div class="form-actions" style="flex-wrap:wrap"><button class="form-cancel" onclick="closeModal()">Fermer</button><button class="btn-secondary" onclick="otDocCopier()">📋 Copier</button><button class="btn-secondary" onclick="otDocImprimer()">🖨 Imprimer</button>${besoinAgent?`<button class="form-submit" onclick="otDocEnregistrer()">💾 Enregistrer au dossier</button>`:""}</div>`);
+  otDocMaj();
+};
+function otDocValeurs(){const v={};document.querySelectorAll("[id^=otD_]").forEach(el=>{const k=el.id.slice(4);if(!["texte","sujet","alertes"].includes(k))v[k==="agent"?"agentId":k]=el.value});return v}
+window.otDocMaj=function(){
+  const m=window._otDoc&&window._otDoc.m;if(!m)return;const v=otDocValeurs();
+  const r=otRemplir(m,v);const tx=document.getElementById("otD_texte"),sj=document.getElementById("otD_sujet");
+  if(tx)tx.value=r.texte;if(sj)sj.value=r.sujet;
+  // Contrôles : faits datés, prescription de 2 mois, escalade
+  const al=[];
+  if(m.cat==="feedback"||m.cat==="escalade"){
+    if(!v.agentId)al.push(["#6B7280","Choisis l'agent concerné."]);
+    if(v.date){const j=otDaysBetween(v.date,otToday());if(j<0)al.push(["#DC2626","La date des faits est dans le futur."]);else if(j>60)al.push(["#DC2626","Faits datant de plus de 2 mois : ils ne peuvent plus servir de base à une sanction (art. L1332-4 du Code du travail). Ne les utilise que comme contexte."]);}
+    else if(otChamps(m).includes("date"))al.push(["#6B7280","Indique la date des faits : un feedback doit être daté et factuel."]);
+    if(m.cat==="escalade"&&!(v.faits||"").trim())al.push(["#6B7280","Décris les faits précis (dates, heures, constats), sans jugement."]);
+    if(m.cat==="feedback"&&v.agentId){
+      const prec=(otDocs().generes||[]).filter(d=>String(d.agentId)===String(v.agentId)&&d.modele===m.id&&otDaysBetween(d.dateFaits||d.date,otToday())<=365);
+      if(prec.length)al.push(["#C2410C",`Déjà ${prec.length} feedback(s) sur ce sujet pour cet agent (dernier le ${otFr(prec[prec.length-1].dateFaits||prec[prec.length-1].date)}). Selon le process Basic-Fit, la répétition justifie une demande d'avertissement écrit au RH. <a href="#" onclick="event.preventDefault();otDocOuvrir('rh_avertissement','${String(v.agentId).replace(/\D/g,"")}')">Préparer la demande</a>`]);
+    }
+  }
+  const el=document.getElementById("otD_alertes");if(el)el.innerHTML=al.map(([c,t])=>`<div style="font-size:12px;color:${c};background:${c==="#DC2626"?"#FEF2F2":c==="#C2410C"?"#FFF7ED":"#F9FAFB"};border-radius:8px;padding:8px 10px;margin-bottom:8px">${t}</div>`).join("");
+};
+window.otDocCopier=function(){const s=document.getElementById("otD_sujet"),t=document.getElementById("otD_texte");otCopy((s&&s.value?s.value+"\n\n":"")+(t?t.value:""))};
+function otImprimerHTML(titre,entete,texte,kind){
+  const w=window.open("","_blank");if(!w){showToast("⚠ Autorise les fenêtres pour imprimer");return}
+  const tableau=kind==="tenue"?`<table><thead><tr><th>Article</th><th>Taille</th><th>Quantité</th><th>Pris le</th><th>Rendu le</th><th>Signature agent</th></tr></thead><tbody>${["T-shirt","T-shirt","Sweat","Sweat zippé","","",""].map(a=>`<tr><td>${a}</td><td></td><td></td><td></td><td></td><td></td></tr>`).join("")}</tbody></table><p style="margin-top:30px">Signature du Cluster Manager :</p>`:"";
+  w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${otEsc(titre)}</title><style>body{font-family:Arial,sans-serif;font-size:12pt;margin:2cm;color:#111}h1{font-size:14pt;margin:0 0 4px}.e{color:#555;font-size:10pt;margin-bottom:24px;border-bottom:2px solid #FE7F00;padding-bottom:8px}pre{white-space:pre-wrap;font-family:inherit;line-height:1.5}table{border-collapse:collapse;width:100%;margin-top:18px}th,td{border:1px solid #999;padding:10px 6px;text-align:left;font-size:11pt}</style></head><body><h1>${otEsc(titre)}</h1><div class="e">${otEsc(entete)}</div><pre>${otEsc(texte)}</pre>${tableau}<script>window.onload=()=>window.print()<\/script></body></html>`);
+  w.document.close();
+}
+window.otDocImprimer=function(){const m=window._otDoc.m;const v=otDocValeurs();const a=(DATA.team||[]).find(x=>String(x.id)===String(v.agentId));otImprimerHTML(m.titre,(a?a.name.trim()+" · ":"")+otKP(v.club||(a&&a.club)||""),document.getElementById("otD_texte").value,m.kind)};
+window.otDocEnregistrer=function(){
+  const m=window._otDoc.m;const v=otDocValeurs();
+  const a=(DATA.team||[]).find(x=>String(x.id)===String(v.agentId));if(!a){showToast("⚠ Choisis l'agent");return}
+  if((m.cat==="feedback")&&!v.date){showToast("⚠ Indique la date des faits");return}
+  const d=otDocs();
+  d.generes.push({id:Date.now(),agentId:a.id,agentName:a.name.trim(),club:a.club,modele:m.id,cat:m.cat,titre:m.titre,sujet:(document.getElementById("otD_sujet")||{}).value||"",texte:document.getElementById("otD_texte").value,dateFaits:v.date||"",date:new Date().toISOString(),kind:m.kind||""});
+  if(d.generes.length>400)d.generes=d.generes.slice(-400);
+  closeModal();otSave(m.titre+" enregistré au dossier de "+a.name.trim());showToast("💾 Enregistré dans le dossier de "+a.name.trim().split(" ")[0]);
+};
+window.otDossier=function(v){window._otDossierAgent=v;render()};
+window.otDocVoir=function(id){const d=(otDocs().generes||[]).find(x=>x.id===id);if(!d)return;showModal(`<div class="form-title">${otEsc(d.titre)}</div><div style="font-size:12px;color:#6B7280;margin-bottom:8px">${otEsc(d.agentName)} · ${otEsc(otKP(d.club))} · faits du ${otFr(d.dateFaits)} · enregistré le ${fmtDate(d.date)}</div>${d.sujet?`<div style="font-size:13px;font-weight:600;margin-bottom:6px">${otEsc(d.sujet)}</div>`:""}<pre style="white-space:pre-wrap;font-family:inherit;font-size:13px;background:#F9FAFB;padding:12px;border-radius:8px;max-height:50vh;overflow-y:auto">${otEsc(d.texte)}</pre><div class="form-actions"><button class="form-cancel" onclick="closeModal()">Fermer</button><button class="btn-secondary" onclick="otCopy(${JSON.stringify((d.sujet?d.sujet+"\n\n":"")+d.texte).replace(/"/g,"&quot;")})">📋 Copier</button><button class="form-submit" onclick="otDocPrint(${d.id})">🖨 Imprimer</button></div>`)};
+window.otDocPrint=function(id){const d=(otDocs().generes||[]).find(x=>x.id===id);if(d)otImprimerHTML(d.titre,d.agentName+" · "+otKP(d.club),d.texte,d.kind)};
+window.otDocSuppr=function(id){if(!confirm("Supprimer ce document du dossier ?"))return;const d=otDocs();const x=d.generes.find(g=>g.id===id);d.generes=d.generes.filter(g=>g.id!==id);otSave("Document supprimé du dossier : "+(x?x.titre+" — "+x.agentName:""))};
+window.otDossierImprimer=function(agentId){
+  const l=(otDocs().generes||[]).filter(d=>String(d.agentId)===String(agentId)).sort((a,b)=>a.date.localeCompare(b.date));if(!l.length)return;
+  const a=(DATA.team||[]).find(x=>String(x.id)===String(agentId));
+  otImprimerHTML("Dossier — "+(a?a.name.trim():l[0].agentName),otKP(a?a.club:l[0].club)+" · "+l.length+" document(s)",l.map(d=>"■ "+d.titre+" — faits du "+otFr(d.dateFaits)+" (enregistré le "+otFr(d.date)+")\n\n"+d.texte).join("\n\n────────────────────────\n\n"),"");
+};
+// Modèles personnels (texte collé, .txt ou .docx)
+window.otModeleForm=function(id){
+  const m=id?(otDocs().modeles||[]).find(x=>x.id===id):null;
+  showModal(`<div class="form-title">${m?"Modifier":"Nouveau"} modèle</div>
+    <div class="form-group"><label class="form-label">Titre</label><input class="form-input" id="otM_titre" value="${otEsc(m?m.titre:"")}"></div>
+    <div class="form-group"><label class="form-label">Objet du mail (facultatif)</label><input class="form-input" id="otM_sujet" value="${otEsc(m?m.sujet||"":"")}" placeholder="{{kp}} — …"></div>
+    <div class="form-group"><label class="form-label">Texte — champs automatiques : {{agent}} {{prenom}} {{kp}} {{club}} {{date}} {{cm}} ; tout autre {{champ}} devient une case à remplir</label><textarea class="form-textarea" id="otM_texte" style="min-height:220px">${otEsc(m?m.texte:"")}</textarea>
+    <button class="btn-secondary" style="margin-top:6px;font-size:11px" onclick="otModeleFichier()">📄 Reprendre le texte d'un fichier Word ou .txt</button></div>
+    <div class="form-actions"><button class="form-cancel" onclick="closeModal()">Annuler</button><button class="form-submit" onclick="otModeleSave(${m?m.id:0})">Enregistrer</button></div>`);
+};
+window.otModeleFichier=function(){
+  otPickFile(".docx,.txt",async f=>{
+    try{let t="";
+      if(/\.docx$/i.test(f.name)){const ok=await otLoadScript("https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js",()=>!!window.mammoth);if(!ok)throw new Error("Lecteur Word indisponible");t=(await mammoth.extractRawText({arrayBuffer:await f.arrayBuffer()})).value}
+      else t=await f.text();
+      const el=document.getElementById("otM_texte");if(el)el.value=t.trim().slice(0,20000);
+      const ti=document.getElementById("otM_titre");if(ti&&!ti.value)ti.value=f.name.replace(/\.[^.]+$/,"");
+    }catch(e){showToast("⚠ "+e.message)}
+  });
+};
+window.otModeleSave=function(id){
+  const titre=document.getElementById("otM_titre").value.trim(),texte=document.getElementById("otM_texte").value.trim(),sujet=document.getElementById("otM_sujet").value.trim();
+  if(!titre||!texte){showToast("⚠ Titre et texte requis");return}
+  const d=otDocs();if(id){const m=d.modeles.find(x=>x.id===id);if(m)Object.assign(m,{titre,texte,sujet})}else d.modeles.push({id:Date.now(),titre,texte,sujet});
+  closeModal();otSave("Modèle "+(id?"modifié":"ajouté")+" : "+titre);
+};
+window.otModeleSuppr=function(id){if(!confirm("Supprimer ce modèle ?"))return;const d=otDocs();d.modeles=d.modeles.filter(x=>x.id!==id);otSave("Modèle supprimé")};
+function otRenderDocuments(){
+  const ms=otModeles();
+  const blocs=Object.keys(OT_CATS).map(cat=>{const l=ms.filter(m=>m.cat===cat);if(!l.length&&cat!=="perso")return "";
+    return `<div style="margin-bottom:14px"><div style="font-size:12px;font-weight:700;color:#6B7280;text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px">${OT_CATS[cat]}</div><div style="display:flex;flex-wrap:wrap;gap:6px">${l.map(m=>`<span style="display:inline-flex;gap:2px"><button class="btn-secondary" style="font-size:12px" onclick="otDocOuvrir('${m.id}')">${otEsc(m.titre.replace("Feedback WKD — ",""))}</button>${cat==="perso"?`<button class="btn-secondary" style="font-size:11px" title="Modifier" onclick="otModeleForm(${m.id})">✏️</button><button class="btn-secondary" style="font-size:11px" title="Supprimer" onclick="otModeleSuppr(${m.id})">✕</button>`:""}</span>`).join("")}${cat==="perso"?`<button class="btn-add" style="font-size:12px" onclick="otModeleForm()">+ Ajouter un modèle</button>`:""}</div></div>`}).join("");
+  const sel=window._otDossierAgent||"";
+  const gen=(otDocs().generes||[]);
+  const parAgent={};gen.forEach(d=>parAgent[d.agentId]=(parAgent[d.agentId]||0)+1);
+  const liste=sel?gen.filter(d=>String(d.agentId)===String(sel)).sort((a,b)=>b.date.localeCompare(a.date)):[];
+  return `<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">🗂 Modèles à remplir</span></div>
+    <div style="padding:12px 20px">${blocs}
+    <div style="font-size:11px;color:#6B7280;line-height:1.5">Les feedbacks reprennent la structure du process « Feedback WKD – TL+ » : constat daté, rappel de la règle et de sa raison, formule de clôture. À coller dans Workday → Performance → Fournir du feedback (sans rien saisir dans « Employés à notifier »). Selon ce process, l'avertissement écrit est établi par le RH : le modèle « Demande d'avertissement écrit » prépare ta demande avec l'historique des feedbacks. Le dashboard te prévient si les faits ont plus de 2 mois. Relis toujours le texte avant de l'envoyer.</div></div></div>
+    <div class="panel"><div class="panel-header"><span class="panel-title">📁 Dossiers des agents</span>
+      <select class="form-select" style="max-width:280px" onchange="otDossier(this.value)"><option value="">— choisir un agent —</option>${(DATA.team||[]).map(a=>`<option value="${a.id}" ${String(a.id)===String(sel)?"selected":""}>${otEsc(a.name.trim())}${parAgent[a.id]?" ("+parAgent[a.id]+")":""}</option>`).join("")}</select></div>
+      ${sel?(liste.length?`<div style="padding:8px 20px"><button class="btn-secondary" onclick="otDossierImprimer(${JSON.stringify(String(sel)).replace(/"/g,"&quot;")})">🖨 Imprimer tout le dossier</button></div><div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Document</th><th>Faits du</th><th>Enregistré le</th><th></th></tr></thead><tbody>${liste.map(d=>`<tr><td>${otEsc(d.titre)}</td><td>${otFr(d.dateFaits)}</td><td>${fmtDate(d.date)}</td><td style="white-space:nowrap"><button class="btn-secondary" style="font-size:11px" onclick="otDocVoir(${d.id})">👁</button> <button class="btn-secondary" style="font-size:11px" onclick="otDocPrint(${d.id})">🖨</button> <button class="btn-danger" style="font-size:11px" onclick="otDocSuppr(${d.id})">✕</button></td></tr>`).join("")}</tbody></table></div>`:'<div class="empty-state" style="padding:16px">Aucun document pour cet agent. Ouvre un modèle ci-dessus et enregistre-le au dossier.</div>'):'<div class="empty-state" style="padding:16px">Choisis un agent pour voir ses feedbacks, fiches de tenue et courriers.</div>'}
+    </div>`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// 4. PILOTAGE : suggestions, tournée, rappels pour fédérer l'équipe
+// ═══════════════════════════════════════════════════════════════════════
+function otDist(a,b){const R=6371,r=x=>x*Math.PI/180;const dl=r(b.lat-a.lat),dn=r(b.lng-a.lng);const h=Math.sin(dl/2)**2+Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(dn/2)**2;return 2*R*Math.asin(Math.sqrt(h))}
+function otDerniereVisite(club){const v=(DATA.visits||[]).filter(x=>x.club===club&&x.date&&x.date.slice(0,10)<=otToday()).map(x=>x.date.slice(0,10)).concat((DATA.clubVisitLog||[]).filter(x=>x.club===club&&x.date).map(x=>x.date.slice(0,10))).sort();return v.length?v[v.length-1]:""}
+function otContratH(role){const m=String(role||"").replace(",",".").match(/(\d+(?:\.\d+)?)/);return m?+m[1]:null}
+function otSuggestions(){
+  const t=otToday();const S=[];
+  const due=otARelancer().filter(x=>x.due);
+  if(due.length){const par={};due.forEach(x=>{const k=x.t.club||"Sans club";par[k]=(par[k]||0)+1});S.push({niv:2,txt:`${due.length} ticket(s) à relancer : ${Object.entries(par).map(([c,n])=>otKP(c)+" ("+n+")").join(", ")}`,action:`activeTab='xurrent';render()`,bouton:"Voir les relances"})}
+  const echus=(DATA.reminders||[]).filter(r=>!r.done&&r.datetime&&r.datetime.slice(0,10)<t);
+  if(echus.length)S.push({niv:2,txt:`${echus.length} rappel(s) échu(s) non cochés`,action:`activeTab='reminders';render()`,bouton:"Voir"});
+  const sansVisite=(DATA.clubs||[]).map(c=>{const d=otDerniereVisite(c.name);return {c,j:d?otDaysBetween(d,t):null}}).filter(x=>x.j==null||x.j>14);
+  if(sansVisite.length)S.push({niv:1,txt:`Visites non enregistrées depuis plus de 14 jours : ${sansVisite.map(x=>otKP(x.c.name)+(x.j==null?" (jamais)":" ("+x.j+" j)")).join(", ")}`,action:`activeTab='visits';render()`,bouton:"Visites"});
+  try{const n=integNbAlertes();if(n)S.push({niv:2,txt:`${n} alerte(s) d'intégration (fin de CDD, formation, document)`,action:`activeTab='integration';render()`,bouton:"Intégration"})}catch(e){}
+  (DATA.incidents||[]).filter(i=>!i.resolved&&i.date&&otDaysBetween(i.date,t)>14).forEach(i=>S.push({niv:1,txt:`Incident non clôturé depuis ${otDaysBetween(i.date,t)} j : ${i.type} (${otKP(i.club)})`,action:`activeTab='incidents';render()`,bouton:"Incidents"}));
+  const cvs=(DATA.cvs||[]).filter(c=>c.status==="nouveau");if(cvs.length)S.push({niv:1,txt:`${cvs.length} CV à trier`,action:`activeTab='cv';render()`,bouton:"Recrutement"});
+  const lf=Object.values(DATA.avisLastFetch||{}).sort().pop();if(!lf||otDaysBetween(lf.slice(0,10),t)>7)S.push({niv:1,txt:`Avis Google pas rafraîchis depuis ${lf?otDaysBetween(lf.slice(0,10),t)+" jours":"toujours"}`,action:`activeTab='avis';render()`,bouton:"Avis Google"});
+  // Planning Workday : trous de couverture et dépassements d'heures
+  const sh=otAG().workday.shifts||[];
+  if(sh.length){
+    const jours=[...Array(7)].map((_,i)=>otAddDays(t,i));
+    (DATA.clubs||[]).forEach(c=>{if(jours.filter(j=>sh.some(s=>s.club===c.name&&s.date===j)).length<3)return;const vides=jours.filter(j=>!sh.some(s=>s.club===c.name&&s.date===j));if(vides.length)S.push({niv:2,txt:`${otKP(c.name)} : personne de planifié le ${vides.map(j=>new Date(j+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"short",day:"numeric"})).join(", ")}`,action:`activeTab='agendas';render()`,bouton:"Planning"})});
+    const lundi=otAddDays(t,-((new Date(t+"T12:00:00").getDay()+6)%7));const dim=otAddDays(lundi,6);
+    (DATA.team||[]).forEach(a=>{const h=sh.filter(s=>s.agentId===a.id&&s.date>=lundi&&s.date<=dim).reduce((x,s)=>x+otHours(s.debut,s.fin),0);const c=otContratH(a.role);if(c&&h>c+0.5)S.push({niv:1,txt:`${a.name.trim()} : ${h.toFixed(1).replace(".0","")} h planifiées cette semaine pour un contrat de ${c} h`,action:`activeTab='agendas';render()`,bouton:"Planning"})});
+  }
+  // Agenda Outlook : jour le plus libre pour la tournée
+  const ev=otAG().outlook.events||[];
+  if(ev.length){const ouvres=[...Array(10)].map((_,i)=>otAddDays(t,i+1)).filter(j=>{const d=new Date(j+"T12:00:00").getDay();return d>0&&d<6}).slice(0,5);const charge=ouvres.map(j=>({j,n:ev.filter(e=>e.date===j&&!e.allDay).length}));const libre=charge.sort((a,b)=>a.n-b.n)[0];if(libre)S.push({niv:0,txt:`Jour le plus libre dans ton agenda : ${otJour(libre.j)} (${libre.n} rendez-vous) — idéal pour la tournée des clubs`,action:"",bouton:""})}
+  const ch=otAG().changes.filter(c=>!c.lu);if(ch.length)S.push({niv:1,txt:`${ch.reduce((x,c)=>x+c.total,0)} changement(s) non vus dans les agendas importés`,action:`activeTab='agendas';render()`,bouton:"Voir"});
+  return S.sort((a,b)=>b.niv-a.niv);
+}
+function otTournee(){
+  const t=otToday();
+  const clubs=(DATA.clubs||[]).filter(c=>c.lat&&c.lng).map(c=>{const d=otDerniereVisite(c.name);return {c,j:d?otDaysBetween(d,t):999}}).sort((a,b)=>b.j-a.j).slice(0,3);
+  if(!clubs.length)return null;
+  let pos={lat:48.8706,lng:2.7826};const ordre=[];let km=0;const reste=[...clubs];
+  while(reste.length){reste.sort((a,b)=>otDist(pos,a.c)-otDist(pos,b.c));const n=reste.shift();km+=otDist(pos,n.c);pos=n.c;ordre.push(n)}
+  return {ordre,km:Math.round(km*1.3)};
+}
+window.otPlanifierTournee=function(){
+  const tr=otTournee();if(!tr)return;
+  let j=otAddDays(otToday(),1);while([0,6].includes(new Date(j+"T12:00:00").getDay()))j=otAddDays(j,1);
+  const ev=otAG().outlook.events||[];
+  const cand=[...Array(10)].map((_,i)=>otAddDays(otToday(),i+1)).filter(x=>{const d=new Date(x+"T12:00:00").getDay();return d>0&&d<6}).slice(0,5);
+  if(ev.length)j=cand.sort((a,b)=>ev.filter(e=>e.date===a).length-ev.filter(e=>e.date===b).length)[0]||j;
+  const heures=["09:30","11:30","14:30"];
+  tr.ordre.forEach((x,i)=>addReminder("Visite "+otKP(x.c.name)+" (tournée)",j,heures[i]||"16:00","normale",x.c.name));
+  render();showToast("✓ Tournée ajoutée à tes rappels le "+otFr(j));
+};
+const OT_COHESION=[
+  {id:"reunion",titre:"Réunion d'équipe mensuelle (une par club)",desc:"Un rappel de préparation par club, la 1re semaine de chaque mois, sur 3 mois"},
+  {id:"hebdo",titre:"Message de la semaine à la team (lundi 9 h)",desc:"Objectifs, planning, bonnes nouvelles — 8 semaines"},
+  {id:"bravo",titre:"Valoriser un agent (vendredi 16 h)",desc:"Remercier ou féliciter un agent pour une réussite de la semaine — 8 semaines"},
+  {id:"terrain",titre:"Moment terrain avec l'équipe pendant la visite (mercredi 10 h)",desc:"Brief de 10 minutes, écoute des remontées — 8 semaines"}
+];
+window.otCohesion=function(){
+  const choix=OT_COHESION.filter(c=>document.getElementById("otC_"+c.id)?.checked).map(c=>c.id);
+  if(!choix.length){showToast("Coche au moins un type de rappel");return}
+  const t=otToday();const existe=(titre,date)=>(DATA.reminders||[]).some(r=>r.title===titre&&r.datetime.slice(0,10)===date);
+  const prochain=(jourSemaine,depuis)=>{let d=depuis;while(new Date(d+"T12:00:00").getDay()!==jourSemaine)d=otAddDays(d,1);return d};
+  let n=0;const ajoute=(titre,date,heure,club)=>{if(date<t||existe(titre,date))return;addReminder(titre,date,heure,"normale",club||"Tous");n++};
+  if(choix.includes("reunion")){
+    for(let k=0;k<3;k++){const d0=new Date();d0.setDate(1);d0.setMonth(d0.getMonth()+k+(new Date().getDate()>7?1:0));const debut=prochain(1,otIso(d0));
+      (DATA.clubs||[]).forEach((c,i)=>{const jour=otAddDays(debut,i%5);ajoute("Préparer et convoquer la réunion d'équipe — "+otKP(c.name),jour,"10:00",c.name)})}
+  }
+  for(let k=0;k<8;k++){
+    if(choix.includes("hebdo"))ajoute("Envoyer le message de la semaine à la team",otAddDays(prochain(1,otAddDays(t,1)),7*k),"09:00");
+    if(choix.includes("bravo"))ajoute("Valoriser un agent pour sa semaine (message ou mot en visite)",otAddDays(prochain(5,t),7*k),"16:00");
+    if(choix.includes("terrain"))ajoute("Moment terrain avec l'équipe : brief 10 min et écoute",otAddDays(prochain(3,t),7*k),"10:00");
+  }
+  render();showToast(n?"✓ "+n+" rappels créés":"Ces rappels existent déjà");
+};
+window.otDemanderClaude=function(){
+  const s=otSuggestions().map(x=>"- "+x.txt).join("\n");
+  const tr=otTournee();
+  const q="Propose-moi une organisation optimisée pour mes 5 prochains jours ouvrés : priorités, ordre des visites de clubs, relances de tickets et créneaux pour l'équipe. Points relevés par le dashboard :\n"+(s||"- rien de particulier")+(tr?"\nTournée suggérée : "+tr.ordre.map(x=>otKP(x.c.name)).join(" → ")+" (≈"+tr.km+" km)":"")+"\nReste factuel, concret, et ne crée rien sans me le proposer d'abord.";
+  if(typeof claudeAsk!=="function"){otCopy(q);showToast("Assistant indisponible : la demande est copiée");return}
+  if(typeof claudeToggle==="function")claudeToggle(true);
+  claudeAsk(q);
+};
+function otRenderPilotage(){
+  const S=otSuggestions();const tr=otTournee();
+  const coul=["#6B7280","#C2410C","#DC2626"];
+  return `<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">🧭 Suggestions du jour</span><button class="btn-add" onclick="otDemanderClaude()">🤖 Demander à Claude d'optimiser ma semaine</button></div>
+    ${S.length?`<div style="padding:6px 20px 14px">${S.map(x=>`<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid #F3F4F6"><div style="font-size:13px"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${coul[x.niv]};margin-right:8px"></span>${otEsc(x.txt)}</div>${x.bouton?`<button class="btn-secondary" style="font-size:11px;white-space:nowrap" onclick="${x.action}">${x.bouton}</button>`:""}</div>`).join("")}</div>`:'<div class="empty-state" style="padding:16px;color:#16A34A">✓ Rien à signaler</div>'}</div>
+  ${tr?`<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">🚗 Tournée suggérée</span><button class="btn-secondary" onclick="otPlanifierTournee()">📅 Ajouter à mes rappels</button></div><div style="padding:12px 20px;font-size:13px">${tr.ordre.map(x=>`<strong>${otEsc(otKP(x.c.name))}</strong> <span style="color:#6B7280">(${x.j===999?"aucune visite enregistrée":"dernière visite enregistrée il y a "+x.j+" j"})</span>`).join(" → ")}<div style="font-size:12px;color:#6B7280;margin-top:6px">Les 3 clubs sans visite enregistrée depuis le plus longtemps (onglet Visites), dans l'ordre le plus court depuis chez toi (≈${tr.km} km aller). Le jour proposé est le plus libre de ton agenda Outlook importé.</div></div></div>`:""}
+  <div class="panel"><div class="panel-header"><span class="panel-title">🤝 Rappels pour fédérer l'équipe</span><button class="btn-add" onclick="otCohesion()">Créer les rappels cochés</button></div>
+    <div style="padding:12px 20px">${OT_COHESION.map(c=>`<label style="display:flex;gap:10px;align-items:flex-start;padding:6px 0;cursor:pointer"><input type="checkbox" id="otC_${c.id}" ${c.id!=="terrain"?"checked":""} style="margin-top:3px"><span><span style="font-size:13px;font-weight:600">${c.titre}</span><br><span style="font-size:12px;color:#6B7280">${c.desc}</span></span></label>`).join("")}
+    <div style="font-size:11px;color:#6B7280;margin-top:6px">Les rappels arrivent dans l'onglet Rappels avec une notification à l'heure prévue. Aucun doublon n'est créé si tu relances la création. Le modèle « Convocation à la réunion d'équipe » est dans Modèles & dossiers.</div></div></div>`;
+}
+
+// ═══════════════════════════════════════════════════════════════════════
+// 5. IMPORT DE CV (PDF, Word, texte) pour le tri
+// ═══════════════════════════════════════════════════════════════════════
+const OT_CV_MOTS=[["Accueil clientèle",/(accueil|hote|hotesse|reception|relation client|service client)/],["Vente / Objectifs",/(vente|vendeu|commercial|objectif|conseill)/],["Ménage / Entretien",/(menage|entretien|nettoyage|proprete|agent d.entretien)/],["Ouverture / Fermeture",/(ouverture|fermeture)/],["Encaissement",/(caisse|encaissement|caissier)/],["Gestion des plaintes",/(reclamation|litige|plainte|conflit)/],["Sport / Fitness",/(sport|fitness|musculation|coach|salle de sport|staps|bpjeps)/],["Communication",/(communication|anglais|langue|bilingue)/],["Ponctualité",/(ponctu|rigueur|assidu)/],["Travail en équipe",/(equipe|collabor)/],["Autonomie",/(autonom|initiative)/],["Polyvalence",/(polyval|adaptab)/]];
+async function otTexteFichier(f){
+  if(/\.pdf$/i.test(f.name)){
+    const ok=await otLoadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",()=>!!window.pdfjsLib);if(!ok)return "";
+    pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+    const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;let t="";
+    for(let p=1;p<=Math.min(3,pdf.numPages);p++){const c=await (await pdf.getPage(p)).getTextContent();t+=c.items.map(i=>i.str+(i.hasEOL?"\n":" ")).join("")+"\n"}
+    return t;
+  }
+  if(/\.docx$/i.test(f.name)){const ok=await otLoadScript("https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js",()=>!!window.mammoth);if(!ok)return "";return (await mammoth.extractRawText({arrayBuffer:await f.arrayBuffer()})).value}
+  if(/\.(txt|md)$/i.test(f.name))return await f.text();
+  return "";
+}
+function otNomCandidat(fichier,texte){
+  let n=fichier.replace(/\.[^.]+$/,"").replace(/[_\-.()]+/g," ").replace(/\b(curriculum|vitae|cv|candidature|lettre|motivation|resume|final|v\d+|\d+)\b/gi," ").replace(/\s+/g," ").trim();
+  if(n.split(" ").length<2){const l=String(texte||"").split(/\n/).map(x=>x.trim()).find(x=>/^[A-Za-zÀ-ÿ' -]{4,40}$/.test(x)&&x.split(" ").length>=2&&x.split(" ").length<=4&&!/(curriculum|vitae|profil|experience|formation|contact)/i.test(x));if(l)n=l}
+  return n.split(" ").map(w=>w.length>1?w[0].toUpperCase()+w.slice(1).toLowerCase():w).join(" ")||fichier;
+}
+window.otImportCVs=function(){
+  otPickFile(".pdf,.docx,.txt",async files=>{
+    showToast("📄 Lecture de "+files.length+" CV…");
+    if(!DATA.cvs)DATA.cvs=[];let n=0;const dbl=[];
+    for(const f of files){
+      let texte="";try{texte=await otTexteFichier(f)}catch(e){}
+      const email=(texte.match(/[\w.+-]+@[\w-]+\.[\w.-]+/)||[""])[0];
+      const tel=((texte.match(/(?:\+33\s?|0)[1-9](?:[\s.-]?\d{2}){4}/)||[""])[0]).replace(/[\s.-]/g,"").replace(/^\+33/,"0").replace(/(\d{2})(?=\d)/g,"$1 ");
+      const nom=otNomCandidat(f.name,texte);
+      if(DATA.cvs.some(c=>(email&&c.email===email)||otNorm(c.name)===otNorm(nom))){dbl.push(nom);continue}
+      const tn=otNorm(texte);
+      const skills=OT_CV_MOTS.filter(([,re])=>re.test(tn)).map(([s])=>s);
+      const club=otFindClub(texte.slice(0,2000));
+      DATA.cvs.push({id:Date.now()+n,name:nom,phone:tel,email,club:club||"Tous",contrat:"Temps plein 35h",dispo:"",skills,note:"Importé depuis « "+f.name+" »"+(texte?"":" (texte non lisible : compléter à la main)"),status:"nouveau",dateRecu:otToday(),rating:0,fichier:f.name});
+      n++;
+    }
+    if(n)addNotification("📄 "+n+" CV importé(s)","À trier dans Recrutement / CV","info");
+    otSave(n?"Import de "+n+" CV":"");
+    showToast("✓ "+n+" CV importé(s)"+(dbl.length?" · "+dbl.length+" déjà présent(s)":""));
+  },true);
+};
+
+// ═══════════════════════════════════════════════════════════════════════
+// Onglets, badges et alertes
+// ═══════════════════════════════════════════════════════════════════════
+window.OUTILS_TABS={xurrent:otRenderXurrent,agendas:otRenderAgendas,documents:otRenderDocuments,pilotage:otRenderPilotage};
+function otBadge(id){
+  try{
+    if(id==="xurrent"){const n=otARelancer().filter(x=>x.due).length;return n?`<span class="tab-badge" style="background:#FE7F00">${n}</span>`:""}
+    if(id==="agendas"){const n=(otAG().changes||[]).filter(c=>!c.lu).length;return n?`<span class="tab-badge" style="background:#FE7F00">${n}</span>`:""}
+    if(id==="pilotage"){const n=otSuggestions().filter(x=>x.niv===2).length;return n?`<span class="tab-badge">${n}</span>`:""}
+  }catch(e){}
+  return "";
+}
+function otCheck(){
+  if(typeof DATA==="undefined"||!DATA||!DATA.clubs)return;
+  const s=otXS();const t=otToday();
+  if(new Date().getHours()>=8&&s.lastAlert!==t){
+    s.lastAlert=t;
+    const due=otARelancer().filter(x=>x.due);
+    if(due.length){const par={};due.forEach(x=>{const k=x.t.club||"Sans club";par[k]=(par[k]||0)+1});addNotification("🔄 "+due.length+" ticket(s) à relancer",Object.entries(par).map(([c,n])=>otKP(c)+" : "+n).join(" · "),"reminder")}
+    else saveData();
+  }
+}
+setTimeout(()=>{otCheck();setInterval(otCheck,60000)},15000);
