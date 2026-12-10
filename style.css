@@ -1,11 +1,11 @@
 :root{--c-primary:#0D9488;--c-primary-dark:#0B7A6E;--c-accent:#EA7317;--c-danger:#DC2626;--c-success:#16A34A;--c-warning:#D97706;--c-purple:#7C4FE0;--c-pink:#DB4C82;--c-info:#2563EB;--shadow-btn:0 1px 2px rgba(15,23,41,.12);--radius-btn:8px}
 *{margin:0;padding:0;box-sizing:border-box}
 body{font-family:'Instrument Sans','DM Sans',system-ui,sans-serif;background:#F8F9FB;color:#1A1D23;min-height:100vh}
-.header{background:linear-gradient(135deg,#0A1628 0%,#0C2E3D 50%,#0D3B3F 100%);padding:20px 28px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
+.header{background:linear-gradient(135deg,#000 0%,#111 60%,#1C1208 100%);border-bottom:3px solid #FE7F00;padding:20px 28px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
 .header-left{display:flex;align-items:center;gap:14px}
-.logo{width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,#0D9488 0%,#14B8A6 100%);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:16px;color:#fff}
+.logo{width:38px;height:38px;border-radius:10px;background:linear-gradient(135deg,#FE7F00 0%,#FF9A33 100%);display:flex;align-items:center;justify-content:center;font-weight:700;font-size:16px;color:#fff}
 .header-title{color:#fff;font-weight:700;font-size:17px}
-.header-sub{color:rgba(255,255,255,0.5);font-size:12px;margin-top:1px}
+.header-sub{color:#FE9A3C;font-size:12px;margin-top:1px}
 .header-date{color:rgba(255,255,255,0.6);font-size:13px}
 .header-actions{display:flex;gap:8px}
 .btn-export{padding:8px 14px;border-radius:8px;border:1px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.08);color:#fff;font-size:12px;font-weight:500;cursor:pointer;font-family:inherit;transition:all .15s;display:flex;align-items:center;gap:6px}
