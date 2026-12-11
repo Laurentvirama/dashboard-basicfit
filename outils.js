@@ -744,6 +744,7 @@ function otSuggestions(){
   if(vides.length)S.push({niv:2,txt:`${vides.length} créneau(x) sans agent dans Smartsheet cette semaine : ${vides.slice(0,4).map(x=>otKP(x.club)+" "+new Date(x.date+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"short",day:"numeric"})+" "+x.debut+"–"+x.fin).join(", ")}`,action:`activeTab='agendas';render()`,bouton:"Smartsheet"});
   const conf=otConflits().filter(c=>c.date<=otAddDays(t,7));
   if(conf.length)S.push({niv:2,txt:`${conf.length} conflit(s) entre tes shifts et ton agenda Outlook : ${conf.slice(0,3).map(c=>otFr(c.date)+" "+c.shift+" / "+c.rdv).join(" · ")}`,action:`activeTab='calendrier';render()`,bouton:"Calendrier"});
+  {const pl=otPlans().filter(p=>p.statut!=="clos");const ret=pl.filter(p=>p.echeance<t);if(pl.length)S.push({niv:ret.length?2:1,txt:`${pl.length} plan(s) d'intervention en cours${ret.length?", dont "+ret.length+" en retard":""} : ${pl.slice(0,3).map(p=>otKP(p.club)+" ("+p.cause.slice(0,40)+")").join(", ")}`,action:`activeTab='mh';render()`,bouton:"Plans"})}
   {const ks=Object.keys(otMH().rapports).sort();const r=ks.length?otMH().rapports[ks[ks.length-1]]:null;if(r){const n=r.avis.filter((a,i)=>a.note<=3&&!(r.traites||[]).includes(i)).length;if(n)S.push({niv:1,txt:`${n} avis Member Happiness à 3/5 ou moins à traiter (rapport du ${otFr(r.date)})`,action:`activeTab='mh';render()`,bouton:"Member Happiness"})}}
   const ch=otAG().changes.filter(c=>!c.lu);if(ch.length)S.push({niv:1,txt:`${ch.reduce((x,c)=>x+c.total,0)} changement(s) non vus dans les agendas importés`,action:`activeTab='agendas';render()`,bouton:"Voir"});
   return S.sort((a,b)=>b.niv-a.niv);
@@ -902,8 +903,95 @@ function otMHRappels(rap,cle){
   const t=otToday();const jour=t>cle?otProchainOuvre(otAddDays(t,-1)):otProchainOuvre(otAddDays(cle,-1));let n=0;
   const existe=titre=>(DATA.reminders||[]).some(r=>r.title===titre);
   rap.avis.filter(a=>a.note<=3).forEach(a=>{const titre=otKP(a.club)+" — avis "+(OT_CAT_FR[a.cat]||a.cat)+" "+a.note+"/5 du "+otFr(a.date)+" : « "+a.commentaire.slice(0,80)+" » — à traiter";if(existe(titre))return;addReminder(titre,jour,a.note<=2?"09:30":"10:30",a.note<=2?"haute":"normale",a.club);n++});
-  rap.clubs.forEach(c=>{const m=c.mois.length-1;if(m<1)return;const a=c.mois[m],b=c.mois[m-1];if(b-a>=0.2){const titre=otKP(c.club)+" — Member Happiness en baisse : "+a.toFixed(2)+" ce mois-ci contre "+b.toFixed(2)+" le mois dernier — point avec l'équipe";if(existe(titre))return;addReminder(titre,jour,"11:00","haute",c.club);n++}});
+  rap.clubs.forEach(c=>{const m=c.mois.length-1;if(m<1)return;const a=c.mois[m],b=c.mois[m-1];if(Math.round((b-a)*100)>=20){const titre=otKP(c.club)+" — Member Happiness en baisse : "+a.toFixed(2)+" ce mois-ci contre "+b.toFixed(2)+" le mois dernier — point avec l'équipe";if(existe(titre))return;addReminder(titre,jour,"11:00","haute",c.club);n++}});
   return n;
+}
+
+// ─── Plans d'intervention (anomalies Member Happiness / avis / Google) ───
+const OT_CLUB_COULEURS=["#257de0","#f47230","#00b894","#f2a600","#ee7fac","#008a17"];
+function otCouleurClub(club){const i=(DATA.clubs||[]).findIndex(c=>c.name===club);return OT_CLUB_COULEURS[(i<0?0:i)%OT_CLUB_COULEURS.length]}
+const OT_PLAN_ACTIONS={
+  STAFF:["Brief de l'équipe : accueil proactif, présence en salle, aller vers les adhérents","Vérifier sur le planning que le créneau concerné était bien couvert","Visite sur le créneau concerné pour observer l'accueil","Si un manquement est constaté : feedback Workday factuel à l'agent concerné"],
+  HYGIENE:["Contrôle de la zone concernée lors de la prochaine visite","Rappel au prestataire de nettoyage si la prestation est en cause","Affichage des règles (serviette, nettoyage des machines après usage)","Vérifier la check-list ménage de l'équipe"],
+  EQUIPMENT:["Vérifier l'état de l'appareil ou de la zone signalée","Créer ou relancer le ticket Xurrent","Signalétique « hors service » si besoin"],
+  CROWDEDNESS:["Analyser les heures de pointe du club","Afficher les heures creuses pour les adhérents"],
+  ATMOSPHERE:["Brief équipe : aller vers les nouveaux adhérents","Vérifier la musique, la température et l'éclairage du club"],
+  WORKOUT:["Vérifier la disponibilité des coachs et des zones d'entraînement"],
+  MH:["Analyser les avis du mois par thème (onglet Member Happiness)","Point avec l'équipe du club en réunion team","Renforcer les visites du club pendant 2 semaines","Bilan à l'échéance avec le nouveau score"],
+  GOOGLE:["Lire les nouveaux avis Google et y répondre","Identifier le thème qui revient","Mettre en place l'action corrective et suivre la note la semaine suivante"]
+};
+function otPlans(){const mh=otMH();if(!mh.plans)mh.plans=[];return mh.plans}
+function otCreerPlan(cle,club,cause,type,detail){
+  const pl=otPlans();if(pl.some(x=>x.cle===cle))return false;
+  const t=otToday();const ech=otAddDays(t,7);
+  pl.unshift({id:Date.now()+pl.length,cle,club,cause,detail:detail||"",type,date:t,echeance:ech,actions:(OT_PLAN_ACTIONS[type]||OT_PLAN_ACTIONS.MH).map(x=>({t:x,ok:false})),statut:"ouvert",bilan:""});
+  if(pl.length>60)pl.length=60;
+  addReminder("Bilan du plan d'intervention — "+otKP(club)+" : "+cause.slice(0,80),ech,"10:00","haute",club);
+  return true;
+}
+function otPlansDepuisRapport(rap,cle){
+  let n=0;
+  rap.avis.filter(a=>a.note<=2).forEach(a=>{if(otCreerPlan("avis|"+cle+"|"+a.club+"|"+a.cat+"|"+a.date+"|"+a.commentaire.slice(0,30),a.club,"Avis "+(OT_CAT_FR[a.cat]||a.cat)+" "+a.note+"/5 du "+otFr(a.date),a.cat,"« "+a.commentaire+" »"))n++});
+  rap.clubs.forEach(c=>{const m=c.mois.length-1;if(m<0)return;const a=c.mois[m],b=m>0?c.mois[m-1]:null;const mois=OT_MOIS_FR[OT_MOIS_EN.indexOf(rap.mois[m])]||"";
+    if(b!=null&&Math.round((b-a)*100)>=20){if(otCreerPlan("mhbaisse|"+c.club+"|"+rap.mois[m],c.club,"Member Happiness en baisse : "+a.toFixed(2)+" en "+mois+" contre "+b.toFixed(2),"MH"))n++}
+    else if(a<4){if(otCreerPlan("mhbas|"+c.club+"|"+rap.mois[m],c.club,"Member Happiness sous 4 : "+a.toFixed(2)+" en "+mois,"MH"))n++}});
+  return n;
+}
+// Historique Google : une photo des notes à chaque changement (relevé du lundi ou saisie)
+function otGoogleSnapshot(){
+  const mh=otMH();if(!mh.google)mh.google=[];const H=mh.google;const t=otToday();
+  const cur={};(DATA.clubs||[]).forEach(c=>{if(c.googleRating)cur[c.name]={r:+c.googleRating,c:+c.googleCount||0}});
+  if(!Object.keys(cur).length)return false;
+  const last=H[H.length-1];
+  if(last&&JSON.stringify(last.clubs)===JSON.stringify(cur))return false;
+  if(last&&last.date===t){last.clubs=cur}else H.push({date:t,clubs:cur});
+  if(H.length>60)H.splice(0,H.length-60);
+  const prev=H.length>1?H[H.length-2]:null;
+  if(prev)Object.keys(cur).forEach(club=>{const a=prev.clubs[club];if(a&&Math.round((a.r-cur[club].r)*10)>=1)otCreerPlan("google|"+club+"|"+t,club,"Note Google en baisse : "+cur[club].r.toFixed(1)+" contre "+a.r.toFixed(1)+" le "+otFr(prev.date),"GOOGLE")});
+  return true;
+}
+window.otPlanAction=function(id,i){const p=otPlans().find(x=>x.id===id);if(!p)return;p.actions[i].ok=!p.actions[i].ok;otSave()};
+window.otPlanAjout=function(id){const p=otPlans().find(x=>x.id===id);if(!p)return;const t=prompt("Action à ajouter au plan :");if(t&&t.trim()){p.actions.push({t:t.trim(),ok:false});otSave("Action ajoutée au plan "+otKP(p.club))}};
+window.otPlanClore=function(id){const p=otPlans().find(x=>x.id===id);if(!p)return;const b=prompt("Bilan factuel du plan (résultat constaté) :",p.bilan||"");if(b===null)return;p.bilan=b;p.statut="clos";p.closLe=otToday();otSave("Plan d'intervention clos — "+otKP(p.club))};
+window.otPlanRouvrir=function(id){const p=otPlans().find(x=>x.id===id);if(!p)return;p.statut="ouvert";otSave()};
+function otRenderPlans(){
+  const pl=otPlans();const ouverts=pl.filter(p=>p.statut!=="clos");const clos=pl.filter(p=>p.statut==="clos").slice(0,5);const t=otToday();
+  const carte=p=>{const fait=p.actions.filter(a=>a.ok).length;const retard=p.statut!=="clos"&&p.echeance<t;
+    return `<div style="border:1px solid #E5E7EB;border-left:4px solid ${p.statut==="clos"?"#16A34A":retard?"#DC2626":"#FE7F00"};border-radius:10px;padding:12px 14px;margin-bottom:10px;${p.statut==="clos"?"opacity:.65":""}">
+      <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap"><div><strong>${otEsc(otKP(p.club))}</strong> — ${otEsc(p.cause)}${p.detail?`<div style="font-size:12px;color:#6B7280">${otEsc(p.detail)}</div>`:""}</div>
+      <div style="font-size:12px;color:${retard?"#DC2626":"#6B7280"};white-space:nowrap">${p.statut==="clos"?"✓ clos le "+otFr(p.closLe):"échéance "+otFr(p.echeance)} · ${fait}/${p.actions.length}</div></div>
+      <div style="margin-top:8px">${p.actions.map((a,i)=>`<label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;padding:2px 0;cursor:pointer"><input type="checkbox" ${a.ok?"checked":""} ${p.statut==="clos"?"disabled":""} onchange="otPlanAction(${p.id},${i})" style="margin-top:3px"><span style="${a.ok?"text-decoration:line-through;color:#9CA3AF":""}">${otEsc(a.t)}</span></label>`).join("")}</div>
+      ${p.bilan?`<div style="font-size:12px;margin-top:6px"><strong>Bilan :</strong> ${otEsc(p.bilan)}</div>`:""}
+      <div style="margin-top:8px;display:flex;gap:6px">${p.statut==="clos"?`<button class="btn-secondary" style="font-size:11px" onclick="otPlanRouvrir(${p.id})">↺ Rouvrir</button>`:`<button class="btn-secondary" style="font-size:11px" onclick="otPlanAjout(${p.id})">+ Action</button><button class="btn-add" style="font-size:11px" onclick="otPlanClore(${p.id})">✓ Clore avec bilan</button>`}</div></div>`};
+  return `<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">🛠 Plans d'intervention (${ouverts.length} en cours)</span></div>
+    <div style="padding:12px 20px">${ouverts.length?ouverts.map(carte).join(""):'<div class="empty-state" style="padding:10px;color:#16A34A">✓ Aucune anomalie en cours</div>'}${clos.length?`<details style="margin-top:6px"><summary style="font-size:12px;color:#6B7280;cursor:pointer">Plans clos récents (${clos.length})</summary><div style="margin-top:8px">${clos.map(carte).join("")}</div></details>`:""}
+    <div style="font-size:11px;color:#6B7280;margin-top:6px">Un plan est ouvert automatiquement pour : un avis adhérent à 2/5 ou moins, un club sous 4 ou en baisse d'au moins 0,2 en Member Happiness, une note Google en baisse d'au moins 0,1. Un rappel « Bilan » est créé à l'échéance (7 jours).</div></div></div>`;
+}
+// ─── Graphiques (Chart.js) ───
+window._otCharts=window._otCharts||[];
+async function otMHCharts(){
+  const c1=document.getElementById("otChartMH"),c2=document.getElementById("otChartGoogle"),c3=document.getElementById("otChartGoogleN");if(!c1&&!c2)return;
+  const ok=await otLoadScript("https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js",()=>!!window.Chart);if(!ok)return;
+  window._otCharts.forEach(ch=>{try{ch.destroy()}catch(e){}});window._otCharts=[];
+  const mh=otMH();const ks=Object.keys(mh.rapports).sort();const cle=mh.courant&&mh.rapports[mh.courant]?mh.courant:ks[ks.length-1];const rap=mh.rapports[cle];
+  const opts=(min,max,step)=>({responsive:true,maintainAspectRatio:false,interaction:{mode:"index",intersect:false},plugins:{legend:{position:"bottom",labels:{boxWidth:10,boxHeight:10,font:{size:11}}},tooltip:{callbacks:{label:x=>" "+x.dataset.label+" : "+(x.parsed.y!=null?(step?x.parsed.y.toFixed(step):x.parsed.y):"—")}}},scales:{y:{min,max,grid:{color:"rgba(0,0,0,.06)"},ticks:{font:{size:11}}},x:{grid:{display:false},ticks:{font:{size:11}}}},elements:{line:{borderWidth:2,tension:.25},point:{radius:3,hoverRadius:5}}});
+  if(c1&&rap){
+    const labels=rap.mois.map(m=>OT_MOIS_FR[OT_MOIS_EN.indexOf(m)]);
+    const ds=rap.clubs.map(c=>({label:otKP(c.club),data:c.mois,borderColor:otCouleurClub(c.club),backgroundColor:otCouleurClub(c.club)}));
+    if(rap.cm)ds.push({label:"Ton cluster",data:rap.cm,borderColor:"#111827",backgroundColor:"#111827",borderDash:[5,4]});
+    window._otCharts.push(new Chart(c1,{type:"line",data:{labels,datasets:ds},options:opts(3.6,5,2)}));
+  }
+  const H=mh.google||[];
+  if(c2&&H.length){
+    const labels=H.map(h=>otFr(h.date).slice(0,5));const clubs=(DATA.clubs||[]).map(c=>c.name);
+    window._otCharts.push(new Chart(c2,{type:"line",data:{labels,datasets:clubs.map(cl=>({label:otKP(cl),data:H.map(h=>h.clubs[cl]?h.clubs[cl].r:null),borderColor:otCouleurClub(cl),backgroundColor:otCouleurClub(cl),spanGaps:true}))},options:opts(3.5,5,1)}));
+    if(c3)window._otCharts.push(new Chart(c3,{type:"line",data:{labels,datasets:clubs.map(cl=>({label:otKP(cl),data:H.map(h=>h.clubs[cl]?h.clubs[cl].c:null),borderColor:otCouleurClub(cl),backgroundColor:otCouleurClub(cl),spanGaps:true}))},options:opts(undefined,undefined,0)}));
+  }
+}
+function otRenderGraphiques(){
+  const H=otMH().google||[];
+  return `<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">📈 Member Happiness par mois</span></div><div style="padding:10px 16px;height:300px"><canvas id="otChartMH" aria-label="Score Member Happiness par club et par mois"></canvas></div></div>
+  <div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">⭐ Note Google par club</span><span style="font-size:12px;color:#6B7280">${H.length} relevé(s), mis à jour chaque lundi</span></div>${H.length?`<div style="padding:10px 16px;height:260px"><canvas id="otChartGoogle" aria-label="Note Google par club"></canvas></div><div style="padding:0 16px;font-size:12px;font-weight:600;color:#374151">Nombre d'avis Google</div><div style="padding:6px 16px 12px;height:220px"><canvas id="otChartGoogleN" aria-label="Nombre d'avis Google par club"></canvas></div>`:'<div class="empty-state" style="padding:14px">Le premier relevé arrive lundi</div>'}</div>`;
 }
 window.otImportMH=function(){
   otPickFile(".pdf",async files=>{
@@ -918,6 +1006,7 @@ window.otImportMH=function(){
         mh.rapports[cle]={date:cle,fichier:f.name,mois:r.mois,clubs:r.clubs,cm:r.cm,avis:r.avis,import:new Date().toISOString(),traites:ancien?ancien.traites||[]:[]};
         const ks=Object.keys(mh.rapports).sort();ks.slice(0,Math.max(0,ks.length-12)).forEach(k=>delete mh.rapports[k]);
         const n=auto?otMHRappels(r,cle):0;const bas=r.avis.filter(a=>a.note<=3).length;
+        const np=otPlansDepuisRapport(r,cle);if(np)bilan.push("🛠 "+np+" plan(s) d'intervention ouvert(s)");
         bilan.push("Rapport du "+otFr(cle)+" : "+r.clubs.length+" clubs, "+r.avis.length+" avis adhérents dont "+bas+" à 3/5 ou moins"+(n?", "+n+" rappel(s) créé(s) pour les traiter":""));
         logChange("Import Member Happiness du "+otFr(cle)+" : "+r.avis.length+" avis, "+n+" rappel(s)");
       }catch(e){bilan.push(f.name+" : ⚠ "+e.message)}
@@ -934,21 +1023,22 @@ function otRenderMH(){
   const mh=otMH();const ks=Object.keys(mh.rapports).sort();const cle=mh.courant&&mh.rapports[mh.courant]?mh.courant:ks[ks.length-1];const rap=cle?mh.rapports[cle]:null;
   const entete=`<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">😊 Member Happiness</span><span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${ks.length?`<select class="form-select" style="font-size:12px;padding:4px" onchange="otMHChoix(this.value)">${ks.slice().reverse().map(k=>`<option value="${k}" ${k===cle?"selected":""}>Rapport du ${otFr(k)}</option>`).join("")}</select>`:""}<button class="btn-add" onclick="otImportMH()">📥 Importer les rapports PDF</button></span></div>
     <div style="padding:10px 20px;font-size:12px;color:#6B7280">Importe chaque semaine les PDF Power BI « Member Happiness » et « Ranking » (plusieurs à la fois). <label><input type="checkbox" ${mh.rappelsAuto!==false?"checked":""} onchange="otMHAuto(this.checked)"> Créer automatiquement un rappel pour chaque avis à 3/5 ou moins et pour chaque club en baisse</label> : tu les traites dans la semaine qui suit.</div></div>`;
-  if(!rap)return entete+'<div class="panel"><div class="empty-state" style="padding:20px">Aucun rapport importé</div></div>';
+  if(!rap){setTimeout(otMHCharts,0);return entete+otRenderPlans()+otRenderGraphiques()+'<div class="panel"><div class="empty-state" style="padding:20px">Aucun rapport Member Happiness importé</div></div>';}
   const n=rap.mois.length;const mm=i=>OT_MOIS_FR[OT_MOIS_EN.indexOf(rap.mois[i])]||"";
   const cls=mh.classement;
   const classement=cls?`<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">🏆 Classement des Cluster Managers</span><span style="font-size:12px;color:#6B7280">au ${otFr(cls.date)}</span></div><div style="padding:12px 20px;display:flex;gap:24px;flex-wrap:wrap">${cls.blocs.map(b=>`<div><div style="font-size:12px;color:#6B7280">${otEsc(b.periode)}</div><div style="font-size:22px;font-weight:800">${b.rang}<span style="font-size:13px;font-weight:600">e / ${b.sur}</span></div><div style="font-size:12px">moyenne ${b.score.toFixed(2)}${b.premier?` · 1er : ${otEsc(b.premier)}`:""}</div></div>`).join("")}</div></div>`:"";
   const fl=(a,b)=>a==null||b==null?"":a-b>=0.05?'<span style="color:#16A34A">▲</span>':b-a>=0.05?'<span style="color:#DC2626">▼</span>':'<span style="color:#9CA3AF">=</span>';
   const table=`<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">📊 Score par club</span>${rap.cm?`<span style="font-size:12px;color:#6B7280">Ton cluster : ${rap.cm[rap.cm.length-1].toFixed(2)} ${fl(rap.cm[rap.cm.length-1],rap.cm[rap.cm.length-2])} (${mm(n-1)})</span>`:""}</div>
     <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Club</th>${[n-3,n-2,n-1].filter(i=>i>=0).map(i=>`<th>${mm(i)}</th>`).join("")}<th></th><th>Google</th></tr></thead><tbody>
-    ${rap.clubs.map(c=>{const a=c.mois[n-1],b=c.mois[n-2];return `<tr style="${b-a>=0.2?"background:#FEF2F2":""}"><td><strong>${otEsc(otKP(c.club))}</strong></td>${[n-3,n-2,n-1].filter(i=>i>=0).map(i=>`<td style="${c.mois[i]<4?"color:#DC2626;font-weight:600":""}">${c.mois[i]!=null?c.mois[i].toFixed(2):"—"}</td>`).join("")}<td>${fl(a,b)}</td><td>${c.google!=null?c.google.toFixed(1):"—"}</td></tr>`}).join("")}
+    ${rap.clubs.map(c=>{const a=c.mois[n-1],b=c.mois[n-2];return `<tr style="${Math.round((b-a)*100)>=20?"background:#FEF2F2":""}"><td><strong>${otEsc(otKP(c.club))}</strong></td>${[n-3,n-2,n-1].filter(i=>i>=0).map(i=>`<td style="${c.mois[i]<4?"color:#DC2626;font-weight:600":""}">${c.mois[i]!=null?c.mois[i].toFixed(2):"—"}</td>`).join("")}<td>${fl(a,b)}</td><td>${c.google!=null?c.google.toFixed(1):"—"}</td></tr>`}).join("")}
     </tbody></table></div></div>`;
   const avis=rap.avis.map((a,i)=>({...a,i})).sort((x,y)=>x.note-y.note||y.date.localeCompare(x.date));
   const liste=`<div class="panel"><div class="panel-header"><span class="panel-title">💬 Avis adhérents de la semaine (${rap.avis.length})</span><span style="font-size:12px;color:#6B7280">${rap.avis.filter(a=>a.note<=3).length} à 3/5 ou moins</span></div>
     <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Note</th><th>Club</th><th>Thème</th><th>Commentaire</th><th>Date</th><th></th></tr></thead><tbody>
     ${avis.map(a=>{const tr=(rap.traites||[]).includes(a.i);return `<tr style="${tr?"opacity:.5":a.note<=2?"background:#FEF2F2":a.note===3?"background:#FFF7ED":""}"><td><strong>${a.note}/5</strong></td><td>${otEsc(otKP(a.club))}</td><td>${otEsc(OT_CAT_FR[a.cat]||a.cat)}</td><td>${otEsc(a.commentaire)}</td><td>${otFr(a.date)}</td><td style="white-space:nowrap">${a.note<=3?`<button class="btn-secondary" style="font-size:11px" onclick="otMHRappel('${cle}',${a.i})">📅 Rappel</button> `:""}<button class="btn-secondary" style="font-size:11px" onclick="otMHTraite('${cle}',${a.i})">${tr?"↺":"✓ Traité"}</button></td></tr>`}).join("")}
     </tbody></table></div></div>`;
-  return entete+classement+table+liste;
+  setTimeout(otMHCharts,0);
+  return entete+otRenderPlans()+classement+otRenderGraphiques()+table+liste;
 }
 // ═══════════════════════════════════════════════════════════════════════
 // Onglets, badges et alertes
@@ -958,7 +1048,7 @@ function otBadge(id){
   try{
     if(id==="xurrent"){const n=otARelancer().filter(x=>x.due).length;return n?`<span class="tab-badge" style="background:#FE7F00">${n}</span>`:""}
     if(id==="agendas"){const n=(otAG().changes||[]).filter(c=>!c.lu).length;return n?`<span class="tab-badge" style="background:#FE7F00">${n}</span>`:""}
-    if(id==="mh"){const ks=Object.keys(otMH().rapports).sort();const r=ks.length?otMH().rapports[ks[ks.length-1]]:null;const n=r?r.avis.filter((a,i)=>a.note<=3&&!(r.traites||[]).includes(i)).length:0;return n?`<span class="tab-badge" style="background:#FE7F00">${n}</span>`:""}
+    if(id==="mh"){const n=otPlans().filter(p=>p.statut!=="clos").length;return n?`<span class="tab-badge" style="background:#FE7F00">${n}</span>`:""}
     if(id==="documents"){const n=(otDocs().generes||[]).filter(d=>d.aImprimer).length;return n?`<span class="tab-badge" style="background:#FE7F00">${n}</span>`:""}
     if(id==="pilotage"){const n=otSuggestions().filter(x=>x.niv===2).length;return n?`<span class="tab-badge">${n}</span>`:""}
   }catch(e){}
@@ -969,6 +1059,7 @@ function otCheck(){
   const s=otXS();const t=otToday();
   // Notifications ajoutées depuis l'appli Claude (en fin de liste) : on les remet en tête, par date
   const N=DATA.notifications||[];if(N.some((n,i)=>i>0&&String(n.time||"")>String(N[i-1].time||""))){N.sort((a,b)=>String(b.time||"").localeCompare(String(a.time||"")));if(N.length>100)DATA.notifications=N.slice(0,100);saveData();try{renderTabs()}catch(e){}}
+  try{if(otGoogleSnapshot())saveData()}catch(err){}
   if(new Date().getDay()===1&&new Date().getHours()>=6&&s.lastRecap!==t){s.lastRecap=t;addNotification("📅 Ta semaine",otRecapTexte(otRecapSemaine()),"info")}
   if(new Date().getHours()>=8&&s.lastAlert!==t){
     s.lastAlert=t;
