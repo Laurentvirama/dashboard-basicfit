@@ -65,7 +65,8 @@ async function otReadTable(file){
   let h=0;for(let i=0;i<Math.min(15,best.length);i++){if(best[i].filter(c=>typeof c==="string"&&c.trim()).length>=2){h=i;break}}
   const headers=best[h].map((c,i)=>String(c instanceof Date?otIso(c):c).trim()||("Colonne "+(i+1)));
   const rows=best.slice(h+1).filter(r=>r.some(c=>c!==""&&c!=null)).map(r=>{const o={};headers.forEach((k,i)=>o[k]=r[i]==null?"":r[i]);return o});
-  return {headers,rows};
+  const avant=best.slice(0,h).map(r=>r.filter(c=>c!==""&&c!=null).join(" ")).join(" ");
+  return {headers,rows,avant};
 }
 function otCol(headers,pats){for(const p of pats){const i=headers.findIndex(h=>p.test(otNorm(h)));if(i>=0)return headers[i]}return null}
 
@@ -380,31 +381,98 @@ window.otImportWorkday=function(){
     }catch(e){showToast("⚠ "+e.message)}
   });
 };
-window.otImportSmartsheet=function(){
-  otPickFile(".xlsx,.xls,.csv",async f=>{
-    try{
-      const lu=await otReadTable(f);const tous=lu.rows.length;
-      const tag=lu.rows.map(r=>({r,club:otFindClub(lu.headers.map(h=>r[h] instanceof Date?"":r[h]).join(" | "))}));
-      const miens=tag.filter(x=>x.club);const filtre=miens.length>0;
-      const rows=filtre?miens.map(x=>({"Club":otKP(x.club),...x.r})):lu.rows;
-      const headers=filtre?["Club",...lu.headers.filter(h=>h!=="Club")]:lu.headers;
-      const cols=headers.slice(0,20);
-      let key=otCol(cols,[/^(id|n|no|numero|ref|reference)$/,/(row id|identifiant)/,/(agent|collaborat|nom)/])||cols[0];
-      const vals=rows.map(r=>String(r[key]??"").trim());
-      if(new Set(vals).size<vals.length*0.9)key=cols.find(c=>{const v=rows.map(r=>String(r[c]??"").trim());return v.every(x=>x)&&new Set(v).size===v.length})||key;
-      const cell=v=>v instanceof Date?otFr(otIso(v)):String(v??"").slice(0,300);
-      const lignes=rows.slice(0,600).map((r,i)=>{const o={};cols.forEach(c=>o[c]=cell(r[c]));return {key:String(r[key]??"").trim()||("ligne "+(i+1)),date:"",cells:o}});
-      const ag=otAG();const old=ag.smartsheet.rows||[];
-      const ch=ag.smartsheet.last?otDiff(old,lignes,x=>JSON.stringify(x.cells),x=>x.key+" ("+cols.filter(c=>c!==key).map(c=>x.cells[c]).filter(Boolean).slice(0,3).join(" · ")+")",""):[];
-      ch.forEach(c=>{if(c.t==="modif"){const k=c.txt.split(" (")[0];const a=old.find(x=>x.key===k),b=lignes.find(x=>x.key===k);if(a&&b){const diffs=cols.filter(col=>a.cells[col]!==b.cells[col]);c.txt=k+" : "+diffs.map(col=>col+" « "+(a.cells[col]||"vide")+" » → « "+(b.cells[col]||"vide")+" »").slice(0,3).join(", ")}}});
-      ag.smartsheet={cols,rows:lignes,key,last:new Date().toISOString(),fichier:f.name,total:rows.length,ignorees:tous-rows.length,filtre};
-      if(JSON.stringify(ag.smartsheet).length>350000){ag.smartsheet.rows=lignes.slice(0,200);showToast("⚠ Fichier volumineux : 200 premières lignes gardées")}
-      otRecordChanges("Smartsheet",ch);
-      otSave("Import Smartsheet ("+f.name+") : "+lignes.length+" lignes ("+ch.length+" changement(s))");
-      showToast(filtre?"✓ "+lignes.length+" lignes de tes clubs gardées ("+(tous-rows.length)+" d'autres clubs ignorées)":"⚠ Aucun de tes clubs reconnu : "+lignes.length+" lignes importées sans filtre");
-    }catch(e){showToast("⚠ "+e.message)}
+// Semaines ISO
+function otIsoWeek(iso){const d=new Date(iso+"T12:00:00");const t=new Date(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()));const day=t.getUTCDay()||7;t.setUTCDate(t.getUTCDate()+4-day);const y0=new Date(Date.UTC(t.getUTCFullYear(),0,1));return Math.ceil(((t-y0)/864e5+1)/7)}
+function otWeekStart(year,week){const j4=new Date(Date.UTC(year,0,4));const dow=j4.getUTCDay()||7;const mon=new Date(j4);mon.setUTCDate(j4.getUTCDate()-dow+1+(week-1)*7);return mon.toISOString().slice(0,10)}
+function otWeekYear(week){const y=new Date().getFullYear();let best=y,bd=1e9;[y-1,y,y+1].forEach(yy=>{const dd=Math.abs(otDaysBetween(otToday(),otWeekStart(yy,week)));if(dd<bd){bd=dd;best=yy}});return best}
+function otSemaineDe(t){const m=String(t||"").match(/(?:^|[^a-zà-ÿ])(?:s|sem|semaine|week|wk)\s*[-.°]?\s*(\d{1,2})(?!\d)/i);return m&&+m[1]>=1&&+m[1]<=53?+m[1]:null}
+const OT_JOURS=["lundi","mardi","mercredi","jeudi","vendredi","samedi","dimanche"];
+function otJourIdx(t){const n=otNorm(t);return OT_JOURS.findIndex(j=>n.startsWith(j.slice(0,3)))}
+function otMoi(){return (DATA.team||[]).find(a=>otNorm(a.name).includes("virama"))}
+// Lit les créneaux d'une extraction : [{agentTxt, date, debut, fin, club}]
+function otSsShifts(headers,rows,semaine){
+  const cA=otCol(headers,[/(collaborat|salarie|employe|agent|personne|nom complet|full name)/,/^(nom|name|prenom)/]);
+  const cD=otCol(headers,[/^(date|jour de travail|work date)/,/^date/]);
+  const cJ=otCol(headers,[/^(jour|day)$/,/^jour/]);
+  const cDeb=otCol(headers,[/(heure de debut|^debut|start|^de$|prise de poste)/]),cFin=otCol(headers,[/(heure de fin|^fin|end|^a$)/]);
+  const cP=otCol(headers,[/(horaire|shift|creneau|plage|poste)/]);
+  const joursCols=headers.filter(h=>otJourIdx(h)>=0||otParseDate(h));
+  const debutSem=semaine?otWeekStart(otWeekYear(semaine),semaine):"";
+  const out=[];
+  const txt=r=>headers.map(h=>r[h] instanceof Date?"":r[h]).join(" | ");
+  rows.forEach(r=>{
+    const agentTxt=cA?String(r[cA]||""):txt(r);const club=otFindClub(txt(r));
+    if(joursCols.length>=3&&!cD&&!cJ){
+      joursCols.forEach(h=>{const p=otParseRange(r[h]);if(!p)return;const d=otParseDate(h)||(debutSem&&otJourIdx(h)>=0?otAddDays(debutSem,otJourIdx(h)):"");if(d)out.push({agentTxt,date:d,...p,club})});
+      return;
+    }
+    let date=cD?otParseDate(r[cD]):"";
+    if(!date&&cJ&&debutSem&&otJourIdx(r[cJ])>=0)date=otAddDays(debutSem,otJourIdx(r[cJ]));
+    if(!date)return;
+    let deb=otParseTime(cDeb?r[cDeb]:""),fin=otParseTime(cFin?r[cFin]:"");
+    if(!deb||!fin){const p=otParseRange(cP?r[cP]:"")||headers.map(h=>otParseRange(r[h])).find(Boolean);if(p){deb=p.debut;fin=p.fin}}
+    if(deb&&fin)out.push({agentTxt,date,debut:deb,fin,club});
   });
+  return out;
+}
+// Reporte mes shifts Smartsheet dans « Heures de travail » (sans rien effacer)
+function otShiftsVersHeures(shifts){
+  const moi=otMoi();if(!moi)return {ajoutes:0,off:[]};
+  const mien=s=>{const a=otMatchAgent(s.agentTxt);return a?a.id===moi.id:otNorm(s.agentTxt).includes("virama")};
+  if(!DATA.heures)DATA.heures=[];let ajoutes=0;const off=[];
+  shifts.filter(mien).forEach(s=>{
+    let e=DATA.heures.find(h=>h.date===s.date);if(!e){e={date:s.date,slots:[],pause:0,note:""};DATA.heures.push(e)}
+    e.slots=(e.slots||[]).filter(x=>x.debut||x.fin);
+    if(e.slots.some(x=>x.debut===s.debut&&x.fin===s.fin))return;
+    e.slots.push({debut:s.debut,fin:s.fin,club:s.club||"",source:"smartsheet"});ajoutes++;
+    if(/^off$/i.test(String(e.note||"").trim()))off.push(otFr(s.date));
+  });
+  DATA.heures.sort((a,b)=>a.date.localeCompare(b.date));
+  return {ajoutes,off};
+}
+window.otImportSmartsheet=function(){
+  otPickFile(".xlsx,.xls,.csv",async files=>{
+    const bilan=[];
+    for(const f of files){
+      try{
+        const lu=await otReadTable(f);const tous=lu.rows.length;
+        // Semaine du fichier : nom du fichier, titre au-dessus du tableau, colonne « Semaine », ou dates
+        const cSem=otCol(lu.headers,[/^(semaine|sem|week|s)$/,/semaine/]);
+        let sem=otSemaineDe(f.name)||otSemaineDe(lu.avant)||(cSem?otSemaineDe("S"+String(lu.rows.map(r=>r[cSem]).find(v=>v!==""&&v!=null)||"").replace(/^s(em(aine)?)?\s*/i,"")):null);
+        const tag=lu.rows.map(r=>({r,club:otFindClub(lu.headers.map(h=>r[h] instanceof Date?"":r[h]).join(" | "))}));
+        const miens=tag.filter(x=>x.club);const filtre=miens.length>0;
+        const rows=filtre?miens.map(x=>({"Club":otKP(x.club),...x.r})):lu.rows;
+        const headers=filtre?["Club",...lu.headers.filter(h=>h!=="Club")]:lu.headers;
+        const shifts=otSsShifts(lu.headers,lu.rows,sem);
+        if(!sem&&shifts.length){const c={};shifts.forEach(x=>{const w=otIsoWeek(x.date);c[w]=(c[w]||0)+1});sem=+Object.keys(c).sort((a,b)=>c[b]-c[a])[0]}
+        const label=sem?"S"+String(sem).padStart(2,"0"):"Sans semaine";
+        const cols=headers.slice(0,20);
+        let key=otCol(cols,[/^(id|n|no|numero|ref|reference)$/,/(row id|identifiant)/,/(agent|collaborat|nom)/])||cols[0];
+        const vals=rows.map(r=>String(r[key]??"").trim());
+        if(new Set(vals).size<vals.length*0.9)key=cols.find(c=>{const v=rows.map(r=>String(r[c]??"").trim());return v.every(x=>x)&&new Set(v).size===v.length})||key;
+        const cell=v=>v instanceof Date?otFr(otIso(v)):String(v??"").slice(0,200);
+        const lignes=rows.slice(0,400).map((r,i)=>{const o={};cols.forEach(c=>o[c]=cell(r[c]));const k=String(r[key]??"").trim();return {key:(k||"ligne "+(i+1))+(vals.filter(v=>v===k).length>1?" #"+(i+1):""),date:"",cells:o}});
+        const ag=otAG();const ss=ag.smartsheet;if(!ss.semaines)ss.semaines={};
+        const prev=ss.semaines[label];const old=prev?prev.rows:[];
+        const ch=prev?otDiff(old,lignes,x=>JSON.stringify(x.cells),x=>x.key+" ("+cols.filter(c=>c!==key).map(c=>x.cells[c]).filter(Boolean).slice(0,3).join(" · ")+")",""):[];
+        ch.forEach(c=>{if(c.t==="modif"){const k=c.txt.split(" (")[0];const a=old.find(x=>x.key===k),b=lignes.find(x=>x.key===k);if(a&&b){const diffs=cols.filter(col=>a.cells[col]!==b.cells[col]);c.txt=k+" : "+diffs.map(col=>col+" « "+(a.cells[col]||"vide")+" » → « "+(b.cells[col]||"vide")+" »").slice(0,3).join(", ")}}});
+        ss.semaines[label]={cols,rows:lignes,key,last:new Date().toISOString(),fichier:f.name,total:rows.length,ignorees:tous-rows.length,filtre};
+        // On garde les 8 semaines les plus récentes et on reste sous ~350 Ko
+        const ordre=Object.keys(ss.semaines).sort((a,b)=>(ss.semaines[b].last||"").localeCompare(ss.semaines[a].last||""));
+        ordre.slice(8).forEach(k=>delete ss.semaines[k]);
+        while(JSON.stringify(ss.semaines).length>350000&&Object.keys(ss.semaines).length>1){const vieux=Object.keys(ss.semaines).sort((a,b)=>(ss.semaines[a].last||"").localeCompare(ss.semaines[b].last||""))[0];delete ss.semaines[vieux]}
+        ss.courante=label;["cols","rows","key","fichier","total","ignorees","filtre"].forEach(k=>delete ss[k]);ss.last=new Date().toISOString();
+        const h=otShiftsVersHeures(shifts);
+        otRecordChanges("Smartsheet "+label,ch);
+        logChange("Import Smartsheet "+label+" ("+f.name+") : "+lignes.length+" lignes"+(h.ajoutes?", "+h.ajoutes+" shift(s) reportés dans mes heures":""));
+        bilan.push(label+" : "+lignes.length+" lignes de tes clubs"+(filtre?"":" (aucun club reconnu, sans filtre)")+(h.ajoutes?", "+h.ajoutes+" de tes shifts ajoutés à tes heures":"")+(h.off.length?" ⚠ jour noté OFF : "+h.off.join(", "):""));
+      }catch(e){bilan.push(f.name+" : ⚠ "+e.message)}
+    }
+    saveData();render();
+    showModal(`<div class="form-title">📋 Import Smartsheet</div><div style="font-size:13px;line-height:1.8">${bilan.map(b=>"<div>"+otEsc(b)+"</div>").join("")}</div><div style="font-size:11px;color:#6B7280;margin-top:8px">Tes shifts sont ajoutés dans « Heures de travail » sans rien effacer de ce que tu as saisi.</div><div class="form-actions"><button class="form-submit" onclick="closeModal()">OK</button></div>`);
+  },true);
 };
+window.otSsSemaine=function(v){otAG().smartsheet.courante=v;render()};
 window.otChangesLus=function(){otAG().changes.forEach(c=>c.lu=true);otSave()};
 window.otSsFiltre=function(v){window._otSsQ=v;render();setTimeout(()=>{const i=document.getElementById("otSsQ");if(i){i.focus();i.setSelectionRange(v.length,v.length)}},0)};
 function otRenderAgendas(){
@@ -430,10 +498,10 @@ function otRenderAgendas(){
     <div style="padding:10px 20px;font-size:12px;color:#6B7280">Dernier import : ${ag.workday.last?fmtDate(ag.workday.last)+" ("+otEsc(ag.workday.fichier||"")+")":"jamais"}. Exporte le planning de ton équipe depuis Workday en Excel (une ligne par créneau, ou une colonne par jour) : chaque nouvel import compare avec le précédent et te notifie les créneaux ajoutés, modifiés ou supprimés.
     ${(ag.workday.inconnus||[]).length?`<div style="color:#C2410C;margin-top:4px">Noms non reconnus dans l'équipe : ${ag.workday.inconnus.map(otEsc).join(", ")}</div>`:""}</div>${grille}</div>`;
   // Smartsheet
-  const q=otNorm(window._otSsQ||"");const ss=ag.smartsheet;
+  const q=otNorm(window._otSsQ||"");const SS=ag.smartsheet;const sems=Object.keys(SS.semaines||{}).sort();const ss=(SS.semaines||{})[SS.courante]||(SS.semaines||{})[sems[sems.length-1]]||SS;
   const lignes=(ss.rows||[]).filter(r=>!q||otNorm(Object.values(r.cells).join(" ")).includes(q));
-  const smartsheet=`<div class="panel"><div class="panel-header"><span class="panel-title">📋 Extraction Smartsheet</span><button class="btn-add" onclick="otImportSmartsheet()">📥 Importer l'extraction</button></div>
-    <div style="padding:10px 20px;font-size:12px;color:#6B7280">Dernier import : ${ss.last?fmtDate(ss.last)+" ("+otEsc(ss.fichier||"")+", "+(ss.rows||[]).length+" lignes de tes clubs"+(ss.ignorees?", "+ss.ignorees+" d'autres clubs ignorées":"")+")":"jamais"}. Dans Smartsheet : Fichier → Exporter → Exporter vers Microsoft Excel, puis importe le fichier ici. Les lignes ajoutées, modifiées ou supprimées depuis le dernier import te sont notifiées.</div>
+  const smartsheet=`<div class="panel"><div class="panel-header"><span class="panel-title">📋 Extraction Smartsheet</span><span style="display:flex;gap:8px;align-items:center">${sems.length?`<select class="form-select" style="font-size:12px;padding:4px" onchange="otSsSemaine(this.value)">${sems.map(k=>`<option ${k===(SS.courante||sems[sems.length-1])?"selected":""}>${k}</option>`).join("")}</select>`:""}<button class="btn-add" onclick="otImportSmartsheet()">📥 Importer une ou plusieurs semaines</button></span></div>
+    <div style="padding:10px 20px;font-size:12px;color:#6B7280">Dernier import : ${ss.last?fmtDate(ss.last)+" ("+otEsc(ss.fichier||"")+", "+(ss.rows||[]).length+" lignes de tes clubs"+(ss.ignorees?", "+ss.ignorees+" d'autres clubs ignorées":"")+")":"jamais"}. Dans Smartsheet : Fichier → Exporter → Exporter vers Microsoft Excel. Tu peux importer plusieurs semaines d'un coup : chacune est rangée sous son numéro (S50, S51…), seules les lignes de tes clubs sont gardées, et tes propres shifts sont ajoutés à « Heures de travail ». En réimportant une semaine, les changements te sont notifiés.</div>
     ${(ss.rows||[]).length?`<div style="padding:0 20px 8px"><input id="otSsQ" class="form-input" placeholder="Rechercher dans l'extraction…" value="${otEsc(window._otSsQ||"")}" oninput="otSsFiltre(this.value)"></div><div style="overflow-x:auto;max-height:420px;overflow-y:auto;padding:0 12px 14px"><table class="data-table"><thead><tr>${ss.cols.map(c=>`<th>${otEsc(c)}</th>`).join("")}</tr></thead><tbody>${lignes.slice(0,200).map(r=>`<tr>${ss.cols.map(c=>`<td style="font-size:12px">${otEsc(r.cells[c])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`:""}</div>`;
   return changes+outlook+workday+smartsheet;
 }
