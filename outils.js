@@ -431,28 +431,87 @@ function otShiftsVersHeures(shifts){
   DATA.heures.sort((a,b)=>a.date.localeCompare(b.date));
   return {ajoutes,off};
 }
+// Format « planning de région » Smartsheet Basic-Fit (colonnes ID, Club, Monday, Mon_date… ; lignes ID_<KP>_E / _R / _OpenShift)
+function otSsRoster(lu,nomFichier){
+  const H=lu.headers;if(!H.includes("ID")||!H.includes("Monday")||!H.includes("Mon_date"))return null;
+  const J=[["Monday","Mon_date"],["Tuesday","Tue_date"],["Wednesday","Wed_date"],["Thursday","Thu_date"],["Friday","Fri_date"],["Saturday","Sat_date"],["Sunday","Sun_date"]];
+  const v=(r,k)=>{const x=r[k];return x==null?"":x instanceof Date?x:String(x).trim()};
+  const lib=r=>String(v(r,"/"));
+  const ligneSem=lu.rows.find(r=>/week number/i.test(lib(r)));
+  let sem=otSemaineDe(ligneSem?v(ligneSem,"Club"):"")||otSemaineDe(nomFichier)||otSemaineDe(lu.avant);
+  // Lundi : ligne « Start Date » (format mm/jj/aa) sinon calcul depuis le numéro de semaine
+  let lundi="";const ls=lu.rows.find(r=>/start date/i.test(lib(r)));
+  if(ls){const d=v(ls,"Club");if(d instanceof Date)lundi=otIso(d);else{const m=String(d).match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})$/);if(m){const y=+m[3]<100?2000+ +m[3]:+m[3];lundi=y+"-"+String(m[1]).padStart(2,"0")+"-"+String(m[2]).padStart(2,"0")}}}
+  if(lundi&&new Date(lundi+"T12:00:00").getDay()!==1)lundi="";
+  if(!lundi&&sem)lundi=otWeekStart(otWeekYear(sem),sem);
+  if(!sem&&lundi)sem=otIsoWeek(lundi);
+  if(!lundi)return null;
+  const jours=J.map((_,i)=>otAddDays(lundi,i));
+  const mesKP={};(DATA.clubs||[]).forEach(c=>{const d=(c.code||"").replace(/\D/g,"");if(d)mesKP[d]=c.name});
+  const shifts=[],table=[],remplaces=[];
+  const cols=["Club","Agent",...jours.map((d,i)=>OT_JOURS[i].slice(0,3)+". "+otFr(d).slice(0,5)),"Remarque"];
+  const plage=(r,i)=>{const a=otParseTime(v(r,J[i][0])),b=otParseTime(v(r,J[i][1]));return a&&b?{debut:a,fin:b}:null};
+  lu.rows.forEach(r=>{
+    const m=String(v(r,"ID")).match(/^ID_(\d+)_(E|R|OpenShift)$/i);if(!m||!mesKP[m[1]])return;
+    const club=mesKP[m[1]],type=m[2].toUpperCase();
+    const cells={Club:otKP(club)};jours.forEach((d,i)=>{const p=plage(r,i);const t=String(v(r,J[i][0]));cells[cols[2+i]]=p?p.debut+"–"+p.fin:/exterieur/i.test(t)?"autre club":""});
+    if(type==="E"){
+      const nom=String(v(r,"Club"));if(!nom)return;const vac=/vac+ant/i.test(nom);
+      const abs=/absent/i.test(String(v(r,"VACATURE")));
+      cells.Agent=vac?"Poste vacant":nom;cells.Remarque=[abs?"Absent (Workday)":"",v(r,"Contract")?v(r,"Contract")+"h":""].filter(Boolean).join(" · ");
+      jours.forEach((d,i)=>{const p=plage(r,i);if(p&&!vac)shifts.push({agentTxt:nom,date:d,...p,club,vide:false,_e:true})});
+      if(jours.some((d,i)=>plage(r,i)))table.push(cells);
+    }else if(type==="R"){
+      if(/refus/i.test(String(v(r,"APPROVAL"))))return;
+      const i=jours.findIndex((d,k)=>plage(r,k));if(i<0)return;const p=plage(r,i);
+      const absent=String(v(r,"Absentee Full Name")),motif=String(v(r,"Absence reason"));
+      const partenaire=String(v(r,"Partner Name")||(/true/i.test(String(v(r,"Shift claimed by Partner")))?"partenaire":""));
+      const agent=String(v(r,"BOOKED BY EMPLOYEE"));const ok=/approuv/i.test(String(v(r,"APPROVAL")));
+      const par=partenaire?partenaire+" (partenaire)":agent&&ok?agent:"";
+      shifts.push({agentTxt:par,date:jours[i],...p,club,vide:!par,remplace:absent,motif});
+      if(absent&&!/vac+ant/i.test(absent))remplaces.push({club,date:jours[i],absent,debut:p.debut,fin:p.fin});
+      cells.Agent=par?par:"⚠ Sans agent";cells.Remarque="Remplace "+(absent||"?")+(motif?" ("+motif+")":"")+(agent&&!ok?" · demande "+agent+" en attente":"");table.push(cells);
+    }else{
+      jours.forEach((d,i)=>{const p=plage(r,i);if(p)shifts.push({agentTxt:"",date:d,...p,club,vide:true})});
+      if(jours.some((d,i)=>plage(r,i))){cells.Agent="⚠ Reste à compléter";cells.Remarque="Créneau non couvert";table.push(cells)}
+    }
+  });
+  // Les créneaux d'un agent absent et remplacé ne comptent plus pour lui dans le planning
+  const reste=shifts.filter(s=>!(s._e&&remplaces.some(x=>x.club===s.club&&x.date===s.date&&otNorm(x.absent)===otNorm(s.agentTxt)&&x.debut<s.fin&&s.debut<x.fin)));
+  const couvert=s=>reste.some(x=>x!==s&&!x.vide&&x.club===s.club&&x.date===s.date&&x.debut<=s.debut&&x.fin>=s.fin);
+  const planning=reste.filter(s=>!(s.vide&&couvert(s)));
+  return {sem,cols,table,shifts:planning,miens:reste.filter(s=>s._e)};
+}
 window.otImportSmartsheet=function(){
   otPickFile(".xlsx,.xls,.csv",async files=>{
     const bilan=[];
     for(const f of files){
       try{
         const lu=await otReadTable(f);const tous=lu.rows.length;
-        // Semaine du fichier : nom du fichier, titre au-dessus du tableau, colonne « Semaine », ou dates
-        const cSem=otCol(lu.headers,[/^(semaine|sem|week|s)$/,/semaine/]);
-        let sem=otSemaineDe(f.name)||otSemaineDe(lu.avant)||(cSem?otSemaineDe("S"+String(lu.rows.map(r=>r[cSem]).find(v=>v!==""&&v!=null)||"").replace(/^s(em(aine)?)?\s*/i,"")):null);
-        const tag=lu.rows.map(r=>({r,club:otFindClub(lu.headers.map(h=>r[h] instanceof Date?"":r[h]).join(" | "))}));
-        const miens=tag.filter(x=>x.club);const filtre=miens.length>0;
-        const rows=filtre?miens.map(x=>({"Club":otKP(x.club),...x.r})):lu.rows;
-        const headers=filtre?["Club",...lu.headers.filter(h=>h!=="Club")]:lu.headers;
-        const shifts=otSsShifts(lu.headers,lu.rows,sem);
-        if(!sem&&shifts.length){const c={};shifts.forEach(x=>{const w=otIsoWeek(x.date);c[w]=(c[w]||0)+1});sem=+Object.keys(c).sort((a,b)=>c[b]-c[a])[0]}
+        const ro=otSsRoster(lu,f.name);
+        let sem,rows,headers,shifts,cols,key,lignes,filtre,mesShifts;
+        if(ro){
+          sem=ro.sem;cols=ro.cols;key="Agent";filtre=true;shifts=ro.shifts;mesShifts=ro.miens;rows=ro.table;
+          const vus={};lignes=ro.table.map(c=>{const k=c.Club+" · "+c.Agent+(c.Remarque&&/^Remplace/.test(c.Remarque)?" · "+c.Remarque:"");vus[k]=(vus[k]||0)+1;return {key:k+(vus[k]>1?" #"+vus[k]:""),date:"",cells:c}});
+        }else{
+          // Semaine du fichier : nom du fichier, titre au-dessus du tableau, colonne « Semaine », ou dates
+          const cSem=otCol(lu.headers,[/^(semaine|sem|week|s)$/,/semaine/]);
+          sem=otSemaineDe(f.name)||otSemaineDe(lu.avant)||(cSem?otSemaineDe("S"+String(lu.rows.map(r=>r[cSem]).find(v=>v!==""&&v!=null)||"").replace(/^s(em(aine)?)?\s*/i,"")):null);
+          const tag=lu.rows.map(r=>({r,club:otFindClub(lu.headers.map(h=>r[h] instanceof Date?"":r[h]).join(" | "))}));
+          const miens=tag.filter(x=>x.club);filtre=miens.length>0;
+          rows=filtre?miens.map(x=>({"Club":otKP(x.club),...x.r})):lu.rows;
+          headers=filtre?["Club",...lu.headers.filter(h=>h!=="Club")]:lu.headers;
+          shifts=otSsShifts(lu.headers,lu.rows,sem);
+          if(!sem&&shifts.length){const c={};shifts.forEach(x=>{const w=otIsoWeek(x.date);c[w]=(c[w]||0)+1});sem=+Object.keys(c).sort((a,b)=>c[b]-c[a])[0]}
+          cols=headers.slice(0,20);
+          key=otCol(cols,[/^(id|n|no|numero|ref|reference)$/,/(row id|identifiant)/,/(agent|collaborat|nom)/])||cols[0];
+          const vals=rows.map(r=>String(r[key]??"").trim());
+          if(new Set(vals).size<vals.length*0.9)key=cols.find(c=>{const v=rows.map(r=>String(r[c]??"").trim());return v.every(x=>x)&&new Set(v).size===v.length})||key;
+          const cell=v=>v instanceof Date?otFr(otIso(v)):String(v??"").slice(0,200);
+          lignes=rows.slice(0,400).map((r,i)=>{const o={};cols.forEach(c=>o[c]=cell(r[c]));const k=String(r[key]??"").trim();return {key:(k||"ligne "+(i+1))+(vals.filter(v=>v===k).length>1?" #"+(i+1):""),date:"",cells:o}});
+          mesShifts=shifts;
+        }
         const label=sem?"S"+String(sem).padStart(2,"0"):"Sans semaine";
-        const cols=headers.slice(0,20);
-        let key=otCol(cols,[/^(id|n|no|numero|ref|reference)$/,/(row id|identifiant)/,/(agent|collaborat|nom)/])||cols[0];
-        const vals=rows.map(r=>String(r[key]??"").trim());
-        if(new Set(vals).size<vals.length*0.9)key=cols.find(c=>{const v=rows.map(r=>String(r[c]??"").trim());return v.every(x=>x)&&new Set(v).size===v.length})||key;
-        const cell=v=>v instanceof Date?otFr(otIso(v)):String(v??"").slice(0,200);
-        const lignes=rows.slice(0,400).map((r,i)=>{const o={};cols.forEach(c=>o[c]=cell(r[c]));const k=String(r[key]??"").trim();return {key:(k||"ligne "+(i+1))+(vals.filter(v=>v===k).length>1?" #"+(i+1):""),date:"",cells:o}});
         const ag=otAG();const ss=ag.smartsheet;if(!ss.semaines)ss.semaines={};
         const prev=ss.semaines[label];const old=prev?prev.rows:[];
         const ch=prev?otDiff(old,lignes,x=>JSON.stringify(x.cells),x=>x.key+" ("+cols.filter(c=>c!==key).map(c=>x.cells[c]).filter(Boolean).slice(0,3).join(" · ")+")",""):[];
@@ -463,13 +522,13 @@ window.otImportSmartsheet=function(){
         ordre.slice(8).forEach(k=>delete ss.semaines[k]);
         while(JSON.stringify(ss.semaines).length>350000&&Object.keys(ss.semaines).length>1){const vieux=Object.keys(ss.semaines).sort((a,b)=>(ss.semaines[a].last||"").localeCompare(ss.semaines[b].last||""))[0];delete ss.semaines[vieux]}
         ss.courante=label;["cols","rows","key","fichier","total","ignorees","filtre"].forEach(k=>delete ss[k]);ss.last=new Date().toISOString();
-        const h=otShiftsVersHeures(shifts);
+        const h=otShiftsVersHeures(mesShifts);
         otPlanningSS(label,shifts);
         const vides=shifts.filter(x=>x.vide&&x.club&&x.date>=otToday());
         if(vides.length)addNotification("⚠ "+label+" : "+vides.length+" créneau(x) sans agent",vides.slice(0,5).map(x=>otKP(x.club)+" "+otFr(x.date)+" "+x.debut+"–"+x.fin).join(" · "),"urgent");
         otRecordChanges("Smartsheet "+label,ch);
         logChange("Import Smartsheet "+label+" ("+f.name+") : "+lignes.length+" lignes"+(h.ajoutes?", "+h.ajoutes+" shift(s) reportés dans mes heures":""));
-        bilan.push(label+" : "+lignes.length+" lignes de tes clubs"+(filtre?"":" (aucun club reconnu, sans filtre)")+(h.ajoutes?", "+h.ajoutes+" de tes shifts ajoutés à tes heures":"")+(h.off.length?" ⚠ jour noté OFF : "+h.off.join(", "):""));
+        bilan.push(label+" : "+lignes.length+" lignes de tes clubs"+(filtre?"":" (aucun club reconnu, sans filtre)")+(h.ajoutes?", "+h.ajoutes+" de tes shifts ajoutés à tes heures":"")+(h.off.length?" ⚠ jour noté OFF : "+h.off.join(", "):"")+(vides.length?" · ⚠ "+vides.length+" créneau(x) sans agent":""));
       }catch(e){bilan.push(f.name+" : ⚠ "+e.message)}
     }
     otShiftsVersCalendrier();const conf=otConflits();
