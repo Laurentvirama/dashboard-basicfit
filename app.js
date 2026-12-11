@@ -1544,6 +1544,8 @@ if(!DATA.lastGoogleAutoRefresh)DATA.lastGoogleAutoRefresh="";
     const sundayRef=new Date(mondayRef);sundayRef.setDate(mondayRef.getDate()+6);
     const weekLabel=fmtDateShort(mondayRef.toISOString())+" → "+fmtDateShort(sundayRef.toISOString());
     const weekKey=mondayRef.toISOString().split("T")[0];
+    const _isoL=d=>d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+    const weekNum=typeof otIsoWeek==="function"?"S"+String(otIsoWeek(_isoL(mondayRef))).padStart(2,"0"):"";
 
     const JOURS=["Lundi","Mardi","Mercredi","Jeudi","Vendredi","Samedi","Dimanche"];
     const weekEntries=[];
@@ -1582,7 +1584,7 @@ if(!DATA.lastGoogleAutoRefresh)DATA.lastGoogleAutoRefresh="";
 
     area.innerHTML=`
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:8px">
-        <div class="section-title">🕐 Heures de travail <span>Semaine du ${weekLabel}</span></div>
+        <div class="section-title">🕐 Heures de travail <span>${weekNum?`<strong style="background:#FE7F00;color:#fff;border-radius:6px;padding:1px 8px;margin-right:6px">${weekNum}</strong>`:""}Semaine du ${weekLabel}</span></div>
         <div style="display:flex;gap:6px;align-items:center">
           <button class="btn-secondary" onclick="_heuresWeekOffset=(_heuresWeekOffset||0)-1;render()">← Sem. préc.</button>
           <button class="btn-secondary" onclick="_heuresWeekOffset=0;render()">Aujourd'hui</button>
@@ -1613,7 +1615,7 @@ if(!DATA.lastGoogleAutoRefresh)DATA.lastGoogleAutoRefresh="";
               <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">
                 <div style="display:flex;align-items:center;gap:10px">
                   <div style="font-weight:700;font-size:15px;color:#0F1729;min-width:80px">${w.jour}</div>
-                  <div style="font-size:12px;color:#6B7280">${fmtDateShort(w.dateStr)}</div>
+                  <div style="font-size:12px;color:#6B7280">${fmtDateShort(w.dateStr)}${weekNum?` <span style="font-size:11px;font-weight:700;color:#FE7F00">${weekNum}</span>`:""}</div>
                   ${w.isToday?`<span style="font-size:10px;padding:2px 8px;background:#0D9488;color:#fff;border-radius:10px;font-weight:600">Aujourd'hui</span>`:''}
                 </div>
                 <div style="display:flex;align-items:center;gap:10px">
