@@ -25,7 +25,7 @@ function anjDate(brut,sem,jour){
 window.anjImport=function(){
   otPickFile(".xlsx,.xls,.csv",async files=>{
     const ok=await loadXLSX();if(!ok){alert("Lecteur Excel indisponible (connexion ?)");return}
-    const A=anjData();const bilan=[];let ajout=0,deja=0,autres=0;const nouveaux=new Set();
+    const A=anjData();const bilan=[];let ajout=0,deja=0,autres=0,matr=0;const nouveaux=new Set();
     for(const f of files){
       try{
         const wb=XLSX.read(await f.arrayBuffer(),{type:"array",cellDates:false});
@@ -45,6 +45,7 @@ window.anjImport=function(){
             if(A.lignes.some(l=>l.cle===cle&&l.date===date)){deja++;return}
             A.lignes.push({id:Date.now()+"_"+Math.random().toString(36).slice(2,7),cle,nom,club,clubTxt,date,resp,matricule:cM>=0?String(r[cM]||"").trim():"",nb:cNb>=0?String(r[cNb]||""):"",type:cT>=0?String(r[cT]||""):"",remarque:cX>cJ?String(r[cX]||"").trim():"",statut:"a_traiter",feuille:sn,fichier:f.name,importe:new Date().toISOString()});
             ajout++;n++;nouveaux.add(cle);
+            if(cM>=0&&String(r[cM]||"").trim()){const pr=otNorm(nom).split(/\s+/)[0];const ag=otMatchAgent(nom)||(DATA.team||[]).find(t=>t.club===club&&otNorm(t.name).split(/\s+/)[0]===pr);if(ag&&!ag.matricule){ag.matricule=String(r[cM]).trim();matr++}}
           });
           bilan.push(f.name+" · "+sn+" : "+n+" ANJ de tes clubs");
         }
@@ -55,7 +56,7 @@ window.anjImport=function(){
     if(ajout)addNotification("🚫 ANJ : "+ajout+" absence(s) non justifiée(s) à traiter",[...nouveaux].map(k=>{const l=A.lignes.find(x=>x.cle===k);return l.nom+" ("+otKP(l.club)+")"}).slice(0,6).join(", "),"urgent");
     logChange("Import ANJ : "+ajout+" nouvelle(s), "+deja+" déjà connue(s)");
     saveData();activeTab="anj";render();
-    showModal(`<div class="form-title">🚫 Import ANJ</div><div style="font-size:13px;line-height:1.8">${bilan.map(b=>"<div>"+otEsc(b)+"</div>").join("")}<div><strong>${ajout}</strong> nouvelle(s) ANJ, ${deja} déjà importée(s), ${autres} ligne(s) d'autres clubs ignorée(s).</div></div><div class="form-actions"><button class="form-submit" onclick="closeModal()">OK</button></div>`);
+    showModal(`<div class="form-title">🚫 Import ANJ</div><div style="font-size:13px;line-height:1.8">${bilan.map(b=>"<div>"+otEsc(b)+"</div>").join("")}<div><strong>${ajout}</strong> nouvelle(s) ANJ, ${deja} déjà importée(s), ${autres} ligne(s) d'autres clubs ignorée(s).${matr?` ${matr} matricule(s) ajouté(s) aux dossiers salariés.`:""}</div></div><div class="form-actions"><button class="form-submit" onclick="closeModal()">OK</button></div>`);
   },true);
 };
 
@@ -73,10 +74,10 @@ function anjPrefill(cle,ids){
   const pr=otNorm(l0.nom).split(/\s+/)[0];const ag=otMatchAgent(l0.nom)||(DATA.team||[]).find(t=>t.club===l0.club&&otNorm(t.name).split(/\s+/)[0]===pr);const nomComplet=l0.nom.trim();
   const p=nomComplet.split(/\s+/);const prenom=p[0]||"",nom=p.slice(1).join(" ");
   const role=ag?String(ag.role||""):"";
-  const contrat=/cdd/i.test(role)?"CDD":/cdi/i.test(role)?"CDI":"";
-  const hm=role.match(/(\d+(?:[.,]\d+)?)\s*h/i);const heures=hm?hm[1].replace(".",",")+" h":"";
+  const contrat=(ag&&ag.contrat)||(/cdd/i.test(role)?"CDD":/cdi/i.test(role)?"CDI":"");
+  const hm=(ag&&ag.heures?String(ag.heures)+"h":role).match(/(\d+(?:[.,]\d+)?)\s*h/i);const heures=hm?hm[1].replace(".",",")+" h":"";
   const dates=L.map(l=>otFr(l.date));
-  return {ids:L.map(l=>l.id),nom,prenom,club:otKP(l0.club),poste:"Agent d'accueil",embauche:"",contrat,heures,
+  return {ids:L.map(l=>l.id),nom,prenom,club:otKP(l0.club),agentId:ag?ag.id:null,poste:(ag&&ag.poste)||"Agent d'accueil",embauche:ag&&ag.embauche?otFr(ag.embauche):"",contrat,heures,
     dates:"Absence non justifiée : "+dates.join(", "),enPoste:"NON",
     constate:"Absence non justifiée (aucun justificatif transmis)",
     parQui:"Laurent Virama, Cluster Manager, responsable hiérarchique",
@@ -86,7 +87,7 @@ function anjPrefill(cle,ids){
 
 window.anjFiche=function(cle){
   const v=anjPrefill(cle);window._anjFiche={cle,v};
-  const ch=(k,lab,long)=>`<div class="form-group"><label class="form-label">${lab}</label>${long?`<textarea class="form-textarea" id="anj_${k}" rows="3">${otEsc(v[k])}</textarea>`:`<input class="form-input" id="anj_${k}" value="${otEsc(v[k])}">`}</div>`;
+  const ch=(k,lab,long)=>`<div class="form-group"><label class="form-label">${lab}</label>${long?`<textarea class="form-textarea" id="anj_${k}" rows="3">${otEsc(v[k])}</textarea>`:`<input class="form-input" id="anj_${k}" value="${otEsc(v[k])}"${k==="embauche"?' placeholder="jj/mm/aaaa"':""}>`}</div>`;
   const L=anjData().lignes.filter(l=>v.ids.includes(l.id));
   showModal(`<div class="form-title">📄 Fiche disciplinaire — ${otEsc(v.prenom+" "+v.nom)}</div>
     <div style="font-size:12px;color:#6B7280;margin-bottom:10px">La fiche officielle reste telle quelle : seules les lignes ci-dessous sont écrites dessus. Vérifie avant de télécharger.</div>
@@ -94,7 +95,7 @@ window.anjFiche=function(cle){
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:0 12px">${ch("nom","Nom")}${ch("prenom","Prénom")}${ch("club","Club")}${ch("poste","Poste")}${ch("embauche","Date d'embauche")}${ch("contrat","Nature du contrat (CDI, CDD)")}${ch("heures","Nombre d'heures / sem")}${ch("enPoste","En poste au moment des faits ?")}</div>
     ${ch("dates","Date des faits")}${ch("constate","Comment cela a-t-il été constaté ?")}${ch("parQui","Par qui ?")}${ch("faits","Faits",true)}${ch("impacts","Impacts sur le club")}
     <div class="form-group"><label class="form-label">Preuve PJ</label>${[["cerfa","Cerfa"],["video","Capture vidéo"],["photos","Photos"],["pointage","Capture pointage"]].map(([k,t])=>`<label style="margin-right:14px;font-size:13px"><input type="checkbox" id="anj_p_${k}"> ${t}</label>`).join("")}</div>
-    <div class="form-actions"><button class="btn-secondary" onclick="closeModal()">Annuler</button><button class="btn-secondary" onclick="anjGenerer(false)">⬇ Télécharger</button><button class="form-submit" onclick="anjGenerer(true)">🖨 Imprimer</button></div>`);
+    ${v.agentId?`<label style="display:block;font-size:12px;margin-bottom:8px"><input type="checkbox" id="anj_save" checked> Enregistrer poste, date d'embauche, contrat et heures dans le dossier salarié</label>`:""}<div class="form-actions"><button class="btn-secondary" onclick="closeModal()">Annuler</button><button class="btn-secondary" onclick="anjGenerer(false)">⬇ Télécharger</button><button class="form-submit" onclick="anjGenerer(true)">🖨 Imprimer</button></div>`);
 };
 window.anjMajDates=function(){
   const F=window._anjFiche;if(!F)return;const ids=[...document.querySelectorAll(".anjSel:checked")].map(x=>x.value);if(!ids.length)return;
@@ -131,6 +132,8 @@ window.anjGenerer=async function(imprimer){
   if(imprimer){const w=window.open(url,"_blank");if(!w){const a=document.createElement("a");a.href=url;a.download=nomFichier;a.click()}}
   else{const a=document.createElement("a");a.href=url;a.download=nomFichier;document.body.appendChild(a);a.click();a.remove()}
   setTimeout(()=>URL.revokeObjectURL(url),60000);
+  try{const F2=window._anjFiche;const sv=document.getElementById("anj_save");const ag=F2&&F2.v.agentId?(DATA.team||[]).find(x=>x.id===F2.v.agentId):null;
+    if(ag&&sv&&sv.checked){if(v.poste)ag.poste=v.poste;const m=String(v.embauche||"").match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);if(m)ag.embauche=m[3]+"-"+m[2].padStart(2,"0")+"-"+m[1].padStart(2,"0");if(/^(CDI|CDD)$/i.test(v.contrat.trim()))ag.contrat=v.contrat.trim().toUpperCase();const h=String(v.heures).match(/(\d+(?:[.,]\d+)?)/);if(h)ag.heures=h[1].replace(",",".")}}catch(e){}
   const A=anjData();const t=new Date().toISOString();
   A.lignes.forEach(l=>{if(ids.includes(l.id)){l.statut="fiche";l.ficheLe=t}});
   logChange("Fiche disciplinaire ANJ : "+v.prenom+" "+v.nom+" ("+ids.length+" date(s))");
