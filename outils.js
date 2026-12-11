@@ -331,6 +331,7 @@ window.otImportOutlook=function(){
       ag.outlook={events:occ,last:new Date().toISOString(),fichier:f.name};
       if(ag.outlookToCal!==false)otOutlookVersCalendrier();
       otRecordChanges("Agenda Outlook",ch);
+      const conf=otConflits();if(conf.length)addNotification("⚠ Conflits shift / agenda",conf.slice(0,4).map(c=>otFr(c.date)+" "+c.shift+" / "+c.rdv).join(" · "),"reminder");
       otSave("Import agenda Outlook : "+occ.length+" rendez-vous ("+ch.length+" changement(s))");
       showToast("✓ "+occ.length+" rendez-vous importés");
     }catch(e){showToast("⚠ "+e.message)}
@@ -401,9 +402,9 @@ function otSsShifts(headers,rows,semaine){
   const out=[];
   const txt=r=>headers.map(h=>r[h] instanceof Date?"":r[h]).join(" | ");
   rows.forEach(r=>{
-    const agentTxt=cA?String(r[cA]||""):txt(r);const club=otFindClub(txt(r));
+    const agentTxt=cA?String(r[cA]||""):txt(r);const club=otFindClub(txt(r));const vide=cA?(!String(r[cA]||"").trim()||/(a pourvoir|vacant|libre|open|non attribu|a definir|\?)/.test(otNorm(r[cA]))):false;
     if(joursCols.length>=3&&!cD&&!cJ){
-      joursCols.forEach(h=>{const p=otParseRange(r[h]);if(!p)return;const d=otParseDate(h)||(debutSem&&otJourIdx(h)>=0?otAddDays(debutSem,otJourIdx(h)):"");if(d)out.push({agentTxt,date:d,...p,club})});
+      joursCols.forEach(h=>{const p=otParseRange(r[h]);if(!p)return;const d=otParseDate(h)||(debutSem&&otJourIdx(h)>=0?otAddDays(debutSem,otJourIdx(h)):"");if(d)out.push({agentTxt,date:d,...p,club,vide})});
       return;
     }
     let date=cD?otParseDate(r[cD]):"";
@@ -411,7 +412,7 @@ function otSsShifts(headers,rows,semaine){
     if(!date)return;
     let deb=otParseTime(cDeb?r[cDeb]:""),fin=otParseTime(cFin?r[cFin]:"");
     if(!deb||!fin){const p=otParseRange(cP?r[cP]:"")||headers.map(h=>otParseRange(r[h])).find(Boolean);if(p){deb=p.debut;fin=p.fin}}
-    if(deb&&fin)out.push({agentTxt,date,debut:deb,fin,club});
+    if(deb&&fin)out.push({agentTxt,date,debut:deb,fin,club,vide});
   });
   return out;
 }
@@ -463,15 +464,65 @@ window.otImportSmartsheet=function(){
         while(JSON.stringify(ss.semaines).length>350000&&Object.keys(ss.semaines).length>1){const vieux=Object.keys(ss.semaines).sort((a,b)=>(ss.semaines[a].last||"").localeCompare(ss.semaines[b].last||""))[0];delete ss.semaines[vieux]}
         ss.courante=label;["cols","rows","key","fichier","total","ignorees","filtre"].forEach(k=>delete ss[k]);ss.last=new Date().toISOString();
         const h=otShiftsVersHeures(shifts);
+        otPlanningSS(label,shifts);
+        const vides=shifts.filter(x=>x.vide&&x.club&&x.date>=otToday());
+        if(vides.length)addNotification("⚠ "+label+" : "+vides.length+" créneau(x) sans agent",vides.slice(0,5).map(x=>otKP(x.club)+" "+otFr(x.date)+" "+x.debut+"–"+x.fin).join(" · "),"urgent");
         otRecordChanges("Smartsheet "+label,ch);
         logChange("Import Smartsheet "+label+" ("+f.name+") : "+lignes.length+" lignes"+(h.ajoutes?", "+h.ajoutes+" shift(s) reportés dans mes heures":""));
         bilan.push(label+" : "+lignes.length+" lignes de tes clubs"+(filtre?"":" (aucun club reconnu, sans filtre)")+(h.ajoutes?", "+h.ajoutes+" de tes shifts ajoutés à tes heures":"")+(h.off.length?" ⚠ jour noté OFF : "+h.off.join(", "):""));
       }catch(e){bilan.push(f.name+" : ⚠ "+e.message)}
     }
+    otShiftsVersCalendrier();const conf=otConflits();
+    if(conf.length){bilan.push("⚠ "+conf.length+" conflit(s) entre tes shifts et ton agenda Outlook : "+conf.slice(0,3).map(c=>otFr(c.date)+" "+c.shift+" / "+c.rdv).join(" · "));addNotification("⚠ Conflits shift / agenda",conf.slice(0,4).map(c=>otFr(c.date)+" "+c.shift+" / "+c.rdv).join(" · "),"reminder")}
     saveData();render();
     showModal(`<div class="form-title">📋 Import Smartsheet</div><div style="font-size:13px;line-height:1.8">${bilan.map(b=>"<div>"+otEsc(b)+"</div>").join("")}</div><div style="font-size:11px;color:#6B7280;margin-top:8px">Tes shifts sont ajoutés dans « Heures de travail » sans rien effacer de ce que tu as saisi.</div><div class="form-actions"><button class="form-submit" onclick="closeModal()">OK</button></div>`);
   },true);
 };
+// Planning du cluster issu de Smartsheet (par semaine), pour les alertes de couverture
+function otPlanningSS(label,shifts){
+  const ag=otAG();if(!ag.planningSS)ag.planningSS={};
+  ag.planningSS[label]=shifts.filter(x=>x.club).map(x=>{const a=otMatchAgent(x.agentTxt);return {date:x.date,debut:x.debut,fin:x.fin,club:x.club,agent:x.vide?"":(a?a.name.trim():String(x.agentTxt).trim().slice(0,40)),vide:!!x.vide}});
+  const ks=Object.keys(ag.planningSS).sort();ks.slice(0,Math.max(0,ks.length-8)).forEach(k=>delete ag.planningSS[k]);
+}
+function otTousShiftsSS(){const ag=otAG();return Object.values(ag.planningSS||{}).flat()}
+// Mes shifts (Heures de travail, source Smartsheet) affichés dans le Calendrier
+function otShiftsVersCalendrier(){
+  if(!DATA.calEvents)DATA.calEvents=[];
+  DATA.calEvents=DATA.calEvents.filter(e=>e.source!=="shift");let i=0;
+  (DATA.heures||[]).filter(h=>h.date>=otToday()).forEach(h=>(h.slots||[]).filter(s=>s.source==="smartsheet").forEach(s=>DATA.calEvents.push({id:Date.now()+500+(i++),title:"🧍 Shift "+(s.club?otKP(s.club):""),date:h.date,time:s.debut,description:"Jusqu'à "+s.fin+" (Smartsheet)",type:"rdv",club:s.club||"",alert:false,alertBefore:15,alertPrio:"normale",alertPopup:false,alertWA:false,alertSMS:false,notified:true,source:"shift"})));
+}
+// Conflits : un rendez-vous Outlook pendant un de mes shifts
+function otMin(t){const [h,m]=String(t||"").split(":").map(Number);return h*60+(m||0)}
+function otConflits(){
+  const ev=(otAG().outlook.events||[]).filter(e=>!e.allDay&&e.time&&e.date>=otToday());const out=[];
+  (DATA.heures||[]).filter(h=>h.date>=otToday()).forEach(h=>(h.slots||[]).filter(s=>s.debut&&s.fin).forEach(s=>{
+    const a=otMin(s.debut),b=otMin(s.fin)<=a?otMin(s.fin)+1440:otMin(s.fin);
+    ev.filter(e=>e.date===h.date).forEach(e=>{const c=otMin(e.time),d=e.end?otMin(e.end):c+60;if(c<b&&d>a)out.push({date:h.date,shift:s.debut+"–"+s.fin+(s.club?" "+s.club:""),rdv:e.time+" "+e.title})});
+  }));
+  return out;
+}
+// Récap de la semaine (affiché dans Pilotage, envoyé en notification le lundi matin)
+function otRecapSemaine(){
+  const t=otToday();const lundi=otAddDays(t,-((new Date(t+"T12:00:00").getDay()+6)%7));const dim=otAddDays(lundi,6);
+  const mesJours=(DATA.heures||[]).filter(h=>h.date>=lundi&&h.date<=dim&&(h.slots||[]).some(s=>s.debut));
+  const heuresSem=mesJours.reduce((x,h)=>x+(h.slots||[]).reduce((y,s)=>y+otHours(s.debut,s.fin),0),0);
+  const shifts=mesJours.flatMap(h=>(h.slots||[]).filter(s=>s.source==="smartsheet").map(s=>({date:h.date,...s})));
+  const rdv=(otAG().outlook.events||[]).filter(e=>e.date>=lundi&&e.date<=dim);
+  const due=otARelancer().filter(x=>x.due);const par={};due.forEach(x=>{const k=x.t.club||"Sans club";par[k]=(par[k]||0)+1});
+  const vides=otTousShiftsSS().filter(x=>x.vide&&x.date>=t&&x.date<=dim);
+  const aImp=(otDocs().generes||[]).filter(d=>d.aImprimer);
+  const rappels=(DATA.reminders||[]).filter(r=>!r.done&&r.datetime&&r.datetime.slice(0,10)>=lundi&&r.datetime.slice(0,10)<=dim);
+  return {lundi,dim,heuresSem,mesJours,shifts,rdv,due,par,vides,aImp,rappels,conflits:otConflits().filter(c=>c.date<=dim)};
+}
+function otRecapTexte(r){
+  return ["Semaine du "+otFr(r.lundi)+" : "+r.heuresSem.toFixed(1).replace(".0","")+" h prévues sur "+r.mesJours.length+" jour(s), dont "+r.shifts.length+" shift(s)",
+    r.rdv.length?r.rdv.length+" rendez-vous Outlook":"",
+    r.conflits.length?"⚠ "+r.conflits.length+" conflit(s) shift / agenda":"",
+    r.due.length?r.due.length+" ticket(s) à relancer : "+Object.entries(r.par).map(([c,n])=>otKP(c)+" "+n).join(", "):"Aucun ticket à relancer",
+    r.vides.length?"⚠ "+r.vides.length+" créneau(x) sans agent":"",
+    r.aImp.length?r.aImp.length+" courrier(s) à imprimer":"",
+    r.rappels.length?r.rappels.length+" rappel(s) cette semaine":""].filter(Boolean).join(" · ");
+}
 window.otSsSemaine=function(v){otAG().smartsheet.courante=v;render()};
 window.otChangesLus=function(){otAG().changes.forEach(c=>c.lu=true);otSave()};
 window.otSsFiltre=function(v){window._otSsQ=v;render();setTimeout(()=>{const i=document.getElementById("otSsQ");if(i){i.focus();i.setSelectionRange(v.length,v.length)}},0)};
@@ -689,6 +740,10 @@ function otSuggestions(){
   // Agenda Outlook : jour le plus libre pour la tournée
   const ev=otAG().outlook.events||[];
   if(ev.length){const ouvres=[...Array(10)].map((_,i)=>otAddDays(t,i+1)).filter(j=>{const d=new Date(j+"T12:00:00").getDay();return d>0&&d<6}).slice(0,5);const charge=ouvres.map(j=>({j,n:ev.filter(e=>e.date===j&&!e.allDay).length}));const libre=charge.sort((a,b)=>a.n-b.n)[0];if(libre)S.push({niv:0,txt:`Jour le plus libre dans ton agenda : ${otJour(libre.j)} (${libre.n} rendez-vous) — idéal pour la tournée des clubs`,action:"",bouton:""})}
+  const vides=otTousShiftsSS().filter(x=>x.vide&&x.date>=t&&x.date<=otAddDays(t,7));
+  if(vides.length)S.push({niv:2,txt:`${vides.length} créneau(x) sans agent dans Smartsheet cette semaine : ${vides.slice(0,4).map(x=>otKP(x.club)+" "+new Date(x.date+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"short",day:"numeric"})+" "+x.debut+"–"+x.fin).join(", ")}`,action:`activeTab='agendas';render()`,bouton:"Smartsheet"});
+  const conf=otConflits().filter(c=>c.date<=otAddDays(t,7));
+  if(conf.length)S.push({niv:2,txt:`${conf.length} conflit(s) entre tes shifts et ton agenda Outlook : ${conf.slice(0,3).map(c=>otFr(c.date)+" "+c.shift+" / "+c.rdv).join(" · ")}`,action:`activeTab='calendrier';render()`,bouton:"Calendrier"});
   const ch=otAG().changes.filter(c=>!c.lu);if(ch.length)S.push({niv:1,txt:`${ch.reduce((x,c)=>x+c.total,0)} changement(s) non vus dans les agendas importés`,action:`activeTab='agendas';render()`,bouton:"Voir"});
   return S.sort((a,b)=>b.niv-a.niv);
 }
@@ -742,9 +797,14 @@ window.otDemanderClaude=function(){
   claudeAsk(q);
 };
 function otRenderPilotage(){
-  const S=otSuggestions();const tr=otTournee();
+  const S=otSuggestions();const tr=otTournee();const R=otRecapSemaine();
+  const jours=[...Array(7)].map((_,i)=>otAddDays(R.lundi,i));
+  const semaine=`<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">📅 Ma semaine du ${otFr(R.lundi)}</span><span style="font-size:12px;color:#6B7280">${R.heuresSem.toFixed(1).replace(".0","")} h prévues · ${R.shifts.length} shift(s) · ${R.rdv.length} rendez-vous</span></div>
+    <div style="overflow-x:auto;padding:0 12px 12px"><table class="data-table"><thead><tr>${jours.map(j=>`<th style="text-transform:capitalize;${j===otToday()?"color:#FE7F00":""}">${new Date(j+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"short",day:"numeric"})}</th>`).join("")}</tr></thead><tbody><tr>${jours.map(j=>{const h=(DATA.heures||[]).find(x=>x.date===j);const ev=(otAG().outlook.events||[]).filter(e=>e.date===j);const cf=R.conflits.filter(c=>c.date===j);
+      return `<td style="vertical-align:top;font-size:11px;min-width:110px;${cf.length?"background:#FEF2F2":""}">${h&&h.note?`<div style="font-weight:700">${otEsc(h.note)}</div>`:""}${(h&&h.slots||[]).filter(s=>s.debut).map(s=>`<div>${s.source==="smartsheet"?"🧍":"🕐"} ${otEsc(s.debut)}–${otEsc(s.fin)}${s.club?" "+otEsc(s.club.split(" ")[0]):""}</div>`).join("")}${ev.map(e=>`<div style="color:#4338CA">📧 ${e.allDay?"":otEsc(e.time)+" "}${otEsc(e.title.slice(0,30))}</div>`).join("")}${cf.length?'<div style="color:#DC2626;font-weight:600">⚠ conflit</div>':""}</td>`}).join("")}</tr></tbody></table></div>
+    <div style="padding:0 20px 12px;font-size:12px;color:#374151">${otEsc(otRecapTexte(R))}</div></div>`;
   const coul=["#6B7280","#C2410C","#DC2626"];
-  return `<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">🧭 Suggestions du jour</span><button class="btn-add" onclick="otDemanderClaude()">🤖 Demander à Claude d'optimiser ma semaine</button></div>
+  return semaine+`<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">🧭 Suggestions du jour</span><button class="btn-add" onclick="otDemanderClaude()">🤖 Demander à Claude d'optimiser ma semaine</button></div>
     ${S.length?`<div style="padding:6px 20px 14px">${S.map(x=>`<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;padding:8px 0;border-bottom:1px solid #F3F4F6"><div style="font-size:13px"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${coul[x.niv]};margin-right:8px"></span>${otEsc(x.txt)}</div>${x.bouton?`<button class="btn-secondary" style="font-size:11px;white-space:nowrap" onclick="${x.action}">${x.bouton}</button>`:""}</div>`).join("")}</div>`:'<div class="empty-state" style="padding:16px;color:#16A34A">✓ Rien à signaler</div>'}</div>
   ${tr?`<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">🚗 Tournée suggérée</span><button class="btn-secondary" onclick="otPlanifierTournee()">📅 Ajouter à mes rappels</button></div><div style="padding:12px 20px;font-size:13px">${tr.ordre.map(x=>`<strong>${otEsc(otKP(x.c.name))}</strong> <span style="color:#6B7280">(${x.j===999?"aucune visite enregistrée":"dernière visite enregistrée il y a "+x.j+" j"})</span>`).join(" → ")}<div style="font-size:12px;color:#6B7280;margin-top:6px">Les 3 clubs sans visite enregistrée depuis le plus longtemps (onglet Visites), dans l'ordre le plus court depuis chez toi (≈${tr.km} km aller). Le jour proposé est le plus libre de ton agenda Outlook importé.</div></div></div>`:""}
   <div class="panel"><div class="panel-header"><span class="panel-title">🤝 Rappels pour fédérer l'équipe</span><button class="btn-add" onclick="otCohesion()">Créer les rappels cochés</button></div>
@@ -811,6 +871,7 @@ function otBadge(id){
 function otCheck(){
   if(typeof DATA==="undefined"||!DATA||!DATA.clubs)return;
   const s=otXS();const t=otToday();
+  if(new Date().getDay()===1&&new Date().getHours()>=6&&s.lastRecap!==t){s.lastRecap=t;addNotification("📅 Ta semaine",otRecapTexte(otRecapSemaine()),"info")}
   if(new Date().getHours()>=8&&s.lastAlert!==t){
     s.lastAlert=t;
     const due=otARelancer().filter(x=>x.due);
