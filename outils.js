@@ -522,19 +522,19 @@ window.otImportSmartsheet=function(){
         ordre.slice(8).forEach(k=>delete ss.semaines[k]);
         while(JSON.stringify(ss.semaines).length>350000&&Object.keys(ss.semaines).length>1){const vieux=Object.keys(ss.semaines).sort((a,b)=>(ss.semaines[a].last||"").localeCompare(ss.semaines[b].last||""))[0];delete ss.semaines[vieux]}
         ss.courante=label;["cols","rows","key","fichier","total","ignorees","filtre"].forEach(k=>delete ss[k]);ss.last=new Date().toISOString();
-        const h=otShiftsVersHeures(mesShifts);
+        const h={ajoutes:(mesShifts||[]).filter(x=>otNorm(x.agentTxt).includes("virama")).length,off:[]};
         otPlanningSS(label,shifts);
         const vides=shifts.filter(x=>x.vide&&x.club&&x.date>=otToday());
         if(vides.length)addNotification("⚠ "+label+" : "+vides.length+" créneau(x) sans agent",vides.slice(0,5).map(x=>otKP(x.club)+" "+otFr(x.date)+" "+x.debut+"–"+x.fin).join(" · "),"urgent");
         otRecordChanges("Smartsheet "+label,ch);
         logChange("Import Smartsheet "+label+" ("+f.name+") : "+lignes.length+" lignes"+(h.ajoutes?", "+h.ajoutes+" shift(s) reportés dans mes heures":""));
-        bilan.push(label+" : "+lignes.length+" lignes de tes clubs"+(filtre?"":" (aucun club reconnu, sans filtre)")+(h.ajoutes?", "+h.ajoutes+" de tes shifts ajoutés à tes heures":"")+(h.off.length?" ⚠ jour noté OFF : "+h.off.join(", "):"")+(vides.length?" · ⚠ "+vides.length+" créneau(x) sans agent":""));
+        bilan.push(label+" : "+lignes.length+" lignes de tes clubs"+(filtre?"":" (aucun club reconnu, sans filtre)")+(h.ajoutes?", dont "+h.ajoutes+" shift(s) pour toi":"")+(h.off.length?" ⚠ jour noté OFF : "+h.off.join(", "):"")+(vides.length?" · ⚠ "+vides.length+" créneau(x) sans agent":""));
       }catch(e){bilan.push(f.name+" : ⚠ "+e.message)}
     }
-    otShiftsVersCalendrier();const conf=otConflits();
+    const conf=otConflits();
     if(conf.length){bilan.push("⚠ "+conf.length+" conflit(s) entre tes shifts et ton agenda Outlook : "+conf.slice(0,3).map(c=>otFr(c.date)+" "+c.shift+" / "+c.rdv).join(" · "));addNotification("⚠ Conflits shift / agenda",conf.slice(0,4).map(c=>otFr(c.date)+" "+c.shift+" / "+c.rdv).join(" · "),"reminder")}
     saveData();render();
-    showModal(`<div class="form-title">📋 Import Smartsheet</div><div style="font-size:13px;line-height:1.8">${bilan.map(b=>"<div>"+otEsc(b)+"</div>").join("")}</div><div style="font-size:11px;color:#6B7280;margin-top:8px">Tes shifts sont ajoutés dans « Heures de travail » sans rien effacer de ce que tu as saisi.</div><div class="form-actions"><button class="form-submit" onclick="closeModal()">OK</button></div>`);
+    showModal(`<div class="form-title">📋 Import Smartsheet</div><div style="font-size:13px;line-height:1.8">${bilan.map(b=>"<div>"+otEsc(b)+"</div>").join("")}</div><div style="font-size:11px;color:#6B7280;margin-top:8px">Le planning Smartsheet reste à part, dans l'onglet Smartsheet : rien n'est ajouté à tes heures de travail ni à ton calendrier.</div><div class="form-actions"><button class="form-submit" onclick="closeModal()">OK</button></div>`);
   },true);
 };
 // Planning du cluster issu de Smartsheet (par semaine), pour les alertes de couverture
@@ -543,6 +543,7 @@ function otPlanningSS(label,shifts){
   ag.planningSS[label]=shifts.filter(x=>x.club).map(x=>{const a=otMatchAgent(x.agentTxt);return {date:x.date,debut:x.debut,fin:x.fin,club:x.club,agent:x.vide?"":(a?a.name.trim():String(x.agentTxt).trim().slice(0,40)),vide:!!x.vide}});
   const ks=Object.keys(ag.planningSS).sort();ks.slice(0,Math.max(0,ks.length-8)).forEach(k=>delete ag.planningSS[k]);
 }
+function otMesShiftsSS(){return otTousShiftsSS().filter(x=>!x.vide&&otNorm(x.agent).includes("virama")).sort((a,b)=>(a.date+a.debut).localeCompare(b.date+b.debut))}
 function otTousShiftsSS(){const ag=otAG();return Object.values(ag.planningSS||{}).flat()}
 // Mes shifts (Heures de travail, source Smartsheet) affichés dans le Calendrier
 function otShiftsVersCalendrier(){
@@ -554,10 +555,10 @@ function otShiftsVersCalendrier(){
 function otMin(t){const [h,m]=String(t||"").split(":").map(Number);return h*60+(m||0)}
 function otConflits(){
   const ev=(otAG().outlook.events||[]).filter(e=>!e.allDay&&e.time&&e.date>=otToday());const out=[];
-  (DATA.heures||[]).filter(h=>h.date>=otToday()).forEach(h=>(h.slots||[]).filter(s=>s.debut&&s.fin).forEach(s=>{
+  otMesShiftsSS().filter(s=>s.date>=otToday()).forEach(s=>{
     const a=otMin(s.debut),b=otMin(s.fin)<=a?otMin(s.fin)+1440:otMin(s.fin);
-    ev.filter(e=>e.date===h.date).forEach(e=>{const c=otMin(e.time),d=e.end?otMin(e.end):c+60;if(c<b&&d>a)out.push({date:h.date,shift:s.debut+"–"+s.fin+(s.club?" "+s.club:""),rdv:e.time+" "+e.title})});
-  }));
+    ev.filter(e=>e.date===s.date).forEach(e=>{const c=otMin(e.time),d=e.end?otMin(e.end):c+60;if(c<b&&d>a)out.push({date:s.date,shift:s.debut+"–"+s.fin+(s.club?" "+s.club:""),rdv:e.time+" "+e.title})});
+  });
   return out;
 }
 // Récap de la semaine (affiché dans Pilotage, envoyé en notification le lundi matin)
@@ -565,7 +566,7 @@ function otRecapSemaine(){
   const t=otToday();const lundi=otAddDays(t,-((new Date(t+"T12:00:00").getDay()+6)%7));const dim=otAddDays(lundi,6);
   const mesJours=(DATA.heures||[]).filter(h=>h.date>=lundi&&h.date<=dim&&(h.slots||[]).some(s=>s.debut));
   const heuresSem=mesJours.reduce((x,h)=>x+(h.slots||[]).reduce((y,s)=>y+otHours(s.debut,s.fin),0),0);
-  const shifts=mesJours.flatMap(h=>(h.slots||[]).filter(s=>s.source==="smartsheet").map(s=>({date:h.date,...s})));
+  const shifts=otMesShiftsSS().filter(s=>s.date>=lundi&&s.date<=dim);
   const rdv=(otAG().outlook.events||[]).filter(e=>e.date>=lundi&&e.date<=dim);
   const due=otARelancer().filter(x=>x.due);const par={};due.forEach(x=>{const k=x.t.club||"Sans club";par[k]=(par[k]||0)+1});
   const vides=otTousShiftsSS().filter(x=>x.vide&&x.date>=t&&x.date<=dim);
@@ -574,7 +575,7 @@ function otRecapSemaine(){
   return {lundi,dim,heuresSem,mesJours,shifts,rdv,due,par,vides,aImp,rappels,conflits:otConflits().filter(c=>c.date<=dim)};
 }
 function otRecapTexte(r){
-  return ["Semaine du "+otFr(r.lundi)+" : "+r.heuresSem.toFixed(1).replace(".0","")+" h prévues sur "+r.mesJours.length+" jour(s), dont "+r.shifts.length+" shift(s)",
+  return ["Semaine du "+otFr(r.lundi)+" : "+r.heuresSem.toFixed(1).replace(".0","")+" h de travail prévues sur "+r.mesJours.length+" jour(s)"+(r.shifts.length?" · "+r.shifts.length+" shift(s) Smartsheet":""),
     r.rdv.length?r.rdv.length+" rendez-vous Outlook":"",
     r.conflits.length?"⚠ "+r.conflits.length+" conflit(s) shift / agenda":"",
     r.due.length?r.due.length+" ticket(s) à relancer : "+Object.entries(r.par).map(([c,n])=>otKP(c)+" "+n).join(", "):"Aucun ticket à relancer",
@@ -607,15 +608,19 @@ function otRenderAgendas(){
   const workday=`<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">👥 Planning Workday des agents</span><button class="btn-add" onclick="otImportWorkday()">📥 Importer l'export Workday</button></div>
     <div style="padding:10px 20px;font-size:12px;color:#6B7280">Dernier import : ${ag.workday.last?fmtDate(ag.workday.last)+" ("+otEsc(ag.workday.fichier||"")+")":"jamais"}. Exporte le planning de ton équipe depuis Workday en Excel (une ligne par créneau, ou une colonne par jour) : chaque nouvel import compare avec le précédent et te notifie les créneaux ajoutés, modifiés ou supprimés.
     ${(ag.workday.inconnus||[]).length?`<div style="color:#C2410C;margin-top:4px">Noms non reconnus dans l'équipe : ${ag.workday.inconnus.map(otEsc).join(", ")}</div>`:""}</div>${grille}</div>`;
-  // Smartsheet
-  const q=otNorm(window._otSsQ||"");const SS=ag.smartsheet;const sems=Object.keys(SS.semaines||{}).sort();const ss=(SS.semaines||{})[SS.courante]||(SS.semaines||{})[sems[sems.length-1]]||SS;
-  const lignes=(ss.rows||[]).filter(r=>!q||otNorm(Object.values(r.cells).join(" ")).includes(q));
-  const smartsheet=`<div class="panel"><div class="panel-header"><span class="panel-title">📋 Extraction Smartsheet</span><span style="display:flex;gap:8px;align-items:center">${sems.length?`<select class="form-select" style="font-size:12px;padding:4px" onchange="otSsSemaine(this.value)">${sems.map(k=>`<option ${k===(SS.courante||sems[sems.length-1])?"selected":""}>${k}</option>`).join("")}</select>`:""}<button class="btn-add" onclick="otImportSmartsheet()">📥 Importer une ou plusieurs semaines</button></span></div>
-    <div style="padding:10px 20px;font-size:12px;color:#6B7280">Dernier import : ${ss.last?fmtDate(ss.last)+" ("+otEsc(ss.fichier||"")+", "+(ss.rows||[]).length+" lignes de tes clubs"+(ss.ignorees?", "+ss.ignorees+" d'autres clubs ignorées":"")+")":"jamais"}. Dans Smartsheet : Fichier → Exporter → Exporter vers Microsoft Excel. Tu peux importer plusieurs semaines d'un coup : chacune est rangée sous son numéro (S50, S51…), seules les lignes de tes clubs sont gardées, et tes propres shifts sont ajoutés à « Heures de travail ». En réimportant une semaine, les changements te sont notifiés.</div>
-    ${(ss.rows||[]).length?`<div style="padding:0 20px 8px"><input id="otSsQ" class="form-input" placeholder="Rechercher dans l'extraction…" value="${otEsc(window._otSsQ||"")}" oninput="otSsFiltre(this.value)"></div><div style="overflow-x:auto;max-height:420px;overflow-y:auto;padding:0 12px 14px"><table class="data-table"><thead><tr>${ss.cols.map(c=>`<th>${otEsc(c)}</th>`).join("")}</tr></thead><tbody>${lignes.slice(0,200).map(r=>`<tr>${ss.cols.map(c=>`<td style="font-size:12px">${otEsc(r.cells[c])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`:""}</div>`;
+  const smartsheet=`<div class="panel"><div class="panel-header"><span class="panel-title">📋 Planning Smartsheet</span><button class="btn-secondary" onclick="activeTab='smartsheet';render()">Ouvrir l'onglet Smartsheet →</button></div><div style="padding:10px 20px;font-size:12px;color:#6B7280">Le planning Smartsheet a son propre onglet, à part de ton calendrier de travail.</div></div>`;
   return changes+outlook+workday+smartsheet;
 }
 
+function otRenderSSPlanning(){
+  const q=otNorm(window._otSsQ||"");const ag=otAG();const SS=ag.smartsheet;const sems=Object.keys(SS.semaines||{}).sort();const ss=(SS.semaines||{})[SS.courante]||(SS.semaines||{})[sems[sems.length-1]]||SS;
+  const lignes=(ss.rows||[]).filter(r=>!q||otNorm(Object.values(r.cells).join(" ")).includes(q));
+  const mes=otMesShiftsSS().filter(x=>x.date>=otToday()).slice(0,10);const vides=otTousShiftsSS().filter(x=>x.vide&&x.date>=otToday()).sort((a,b)=>(a.date+a.debut).localeCompare(b.date+b.debut));
+  const resume=`<div style="padding:4px 20px 10px;display:flex;gap:24px;flex-wrap:wrap;font-size:13px"><div><strong>🧍 Mes shifts à venir</strong>${mes.length?mes.map(x=>`<div>${otFr(x.date).slice(0,5)} ${otEsc(x.debut)}–${otEsc(x.fin)} · ${otEsc(otKP(x.club))}</div>`).join(""):'<div style="color:#6B7280">aucun</div>'}</div><div><strong style="color:#DC2626">⚠ Créneaux sans agent</strong>${vides.length?vides.slice(0,12).map(x=>`<div>${otFr(x.date).slice(0,5)} ${otEsc(x.debut)}–${otEsc(x.fin)} · ${otEsc(otKP(x.club))}</div>`).join(""):'<div style="color:#6B7280">aucun</div>'}</div></div>`;
+  return `<div class="panel"><div class="panel-header"><span class="panel-title">📋 Planning Smartsheet par semaine</span><span style="display:flex;gap:8px;align-items:center">${sems.length?`<select class="form-select" style="font-size:12px;padding:4px" onchange="otSsSemaine(this.value)">${sems.map(k=>`<option ${k===(SS.courante||sems[sems.length-1])?"selected":""}>${k}</option>`).join("")}</select>`:""}<button class="btn-add" onclick="otImportSmartsheet()">📥 Importer une ou plusieurs semaines</button></span></div>
+    <div style="padding:10px 20px;font-size:12px;color:#6B7280">Dernier import : ${ss.last?fmtDate(ss.last)+" ("+otEsc(ss.fichier||"")+", "+(ss.rows||[]).length+" lignes de tes clubs"+(ss.ignorees?", "+ss.ignorees+" d'autres clubs ignorées":"")+")":"jamais"}. Dans Smartsheet : Fichier → Exporter → Exporter vers Microsoft Excel. Tu peux importer plusieurs semaines d'un coup : chacune est rangée sous son numéro (S50, S51…), seules les lignes de tes clubs sont gardées. Ce planning reste à part : il n'est pas recopié dans tes heures de travail ni dans ton calendrier. En réimportant une semaine, les changements te sont notifiés.</div>${resume}
+    ${(ss.rows||[]).length?`<div style="padding:0 20px 8px"><input id="otSsQ" class="form-input" placeholder="Rechercher dans l'extraction…" value="${otEsc(window._otSsQ||"")}" oninput="otSsFiltre(this.value)"></div><div style="overflow-x:auto;max-height:420px;overflow-y:auto;padding:0 12px 14px"><table class="data-table"><thead><tr>${ss.cols.map(c=>`<th>${otEsc(c)}</th>`).join("")}</tr></thead><tbody>${lignes.slice(0,200).map(r=>`<tr>${ss.cols.map(c=>`<td style="font-size:12px">${otEsc(r.cells[c])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`:""}</div>`;
+}
 // ═══════════════════════════════════════════════════════════════════════
 // 3. MODÈLES & DOSSIERS AGENTS
 // ═══════════════════════════════════════════════════════════════════════
@@ -1119,6 +1124,8 @@ function otCheck(){
   // Notifications ajoutées depuis l'appli Claude (en fin de liste) : on les remet en tête, par date
   const N=DATA.notifications||[];if(N.some((n,i)=>i>0&&String(n.time||"")>String(N[i-1].time||""))){N.sort((a,b)=>String(b.time||"").localeCompare(String(a.time||"")));if(N.length>100)DATA.notifications=N.slice(0,100);saveData();try{renderTabs()}catch(e){}}
   try{if(otGoogleSnapshot())saveData()}catch(err){}
+  // Smartsheet séparé des heures de travail et du calendrier : on retire ce qui y avait été recopié
+  try{const ag=otAG();if(!ag.ssSepare){ag.ssSepare=true;(DATA.heures||[]).forEach(h=>{h.slots=(h.slots||[]).filter(x=>x.source!=="smartsheet")});DATA.heures=(DATA.heures||[]).filter(h=>(h.slots||[]).length||h.note||h.pause);DATA.calEvents=(DATA.calEvents||[]).filter(e=>e.source!=="shift");saveData();try{render()}catch(e){}}}catch(err){}
   // Plans d'intervention du dernier rapport Member Happiness (rapports importés avant la mise à jour)
   try{const mh=DATA.mh;if(mh&&mh.rapports){const ks=Object.keys(mh.rapports).sort();const k=ks[ks.length-1];const r=k&&mh.rapports[k];if(r&&!r.plansFaits){r.plansFaits=true;const np=otPlansDepuisRapport(r,k);if(np)addNotification("🛠 Plans d'intervention",np+" plan(s) ouvert(s) d'après le rapport Member Happiness du "+otFr(k),"warning");saveData();try{render()}catch(e){}}}}catch(err){}
   if(new Date().getDay()===1&&new Date().getHours()>=6&&s.lastRecap!==t){s.lastRecap=t;addNotification("📅 Ta semaine",otRecapTexte(otRecapSemaine()),"info")}

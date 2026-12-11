@@ -846,7 +846,7 @@ function renderContent(){
   }
 
   else if(activeTab==="smartsheet"){
-    area.innerHTML=renderSmartsheetTab();
+    area.innerHTML=(typeof otRenderSSPlanning==="function"?otRenderSSPlanning()+'<div style="height:14px"></div>':"")+renderSmartsheetTab();
   }
 
   else if(window.OUTILS_TABS&&OUTILS_TABS[activeTab]){
@@ -1586,7 +1586,6 @@ if(!DATA.lastGoogleAutoRefresh)DATA.lastGoogleAutoRefresh="";
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:8px">
         <div class="section-title">🕐 Heures de travail <span>${weekNum?`<strong style="background:#FE7F00;color:#fff;border-radius:6px;padding:1px 8px;margin-right:6px">${weekNum}</strong>`:""}Semaine du ${weekLabel}</span></div>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
-          ${typeof otImportSmartsheet==="function"?`<button class="btn-add" onclick="otImportSmartsheet()">📥 Importer Smartsheet</button>`:""}
           <button class="btn-secondary" onclick="_heuresWeekOffset=(_heuresWeekOffset||0)-1;render()">← Sem. préc.</button>
           <button class="btn-secondary" onclick="_heuresWeekOffset=0;render()">Aujourd'hui</button>
           <button class="btn-secondary" onclick="_heuresWeekOffset=(_heuresWeekOffset||0)+1;render()">Sem. suiv. →</button>
