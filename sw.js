@@ -1,4 +1,4 @@
-const CACHE_NAME="bf-dashboard-v15";
+const CACHE_NAME="bf-dashboard-v16";
 const CORE_ASSETS=["./index.html","./manifest.json","./style.css","./absences.js","./prestataires.js","./integration.js","./smartsheet.js","./outils.js","./app.js","./claude-assistant.js","./icon-192.png","./icon-512.png"];
 
 self.addEventListener("install",e=>{
@@ -18,12 +18,12 @@ self.addEventListener("activate",e=>{
 function networkFirst(req,ms){
   return new Promise(resolve=>{
     let done=false;
-    const timer=setTimeout(()=>{if(!done){done=true;caches.match(req).then(c=>resolve(c||fetch(req)))}},ms);
-    fetch(req).then(res=>{
+    const timer=setTimeout(()=>{if(!done){done=true;caches.match(req,{ignoreSearch:true}).then(c=>resolve(c||fetch(req)))}},ms);
+    fetch(req,{cache:"no-cache"}).then(res=>{
       clearTimeout(timer);
       if(res&&res.ok){const clone=res.clone();caches.open(CACHE_NAME).then(c=>c.put(req,clone))}
       if(!done){done=true;resolve(res)}
-    }).catch(()=>{clearTimeout(timer);if(!done){done=true;caches.match(req).then(c=>resolve(c||Response.error()))}});
+    }).catch(()=>{clearTimeout(timer);if(!done){done=true;caches.match(req,{ignoreSearch:true}).then(c=>resolve(c||Response.error()))}});
   });
 }
 function cacheFirst(req){
