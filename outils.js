@@ -871,6 +871,8 @@ function otBadge(id){
 function otCheck(){
   if(typeof DATA==="undefined"||!DATA||!DATA.clubs)return;
   const s=otXS();const t=otToday();
+  // Notifications ajoutées depuis l'appli Claude (en fin de liste) : on les remet en tête, par date
+  const N=DATA.notifications||[];if(N.some((n,i)=>i>0&&String(n.time||"")>String(N[i-1].time||""))){N.sort((a,b)=>String(b.time||"").localeCompare(String(a.time||"")));if(N.length>100)DATA.notifications=N.slice(0,100);saveData();try{renderTabs()}catch(e){}}
   if(new Date().getDay()===1&&new Date().getHours()>=6&&s.lastRecap!==t){s.lastRecap=t;addNotification("📅 Ta semaine",otRecapTexte(otRecapSemaine()),"info")}
   if(new Date().getHours()>=8&&s.lastAlert!==t){
     s.lastAlert=t;
