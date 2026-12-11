@@ -1006,7 +1006,7 @@ window.otImportMH=function(){
         mh.rapports[cle]={date:cle,fichier:f.name,mois:r.mois,clubs:r.clubs,cm:r.cm,avis:r.avis,import:new Date().toISOString(),traites:ancien?ancien.traites||[]:[]};
         const ks=Object.keys(mh.rapports).sort();ks.slice(0,Math.max(0,ks.length-12)).forEach(k=>delete mh.rapports[k]);
         const n=auto?otMHRappels(r,cle):0;const bas=r.avis.filter(a=>a.note<=3).length;
-        const np=otPlansDepuisRapport(r,cle);if(np)bilan.push("🛠 "+np+" plan(s) d'intervention ouvert(s)");
+        r.plansFaits=true;const np=otPlansDepuisRapport(r,cle);if(np)bilan.push("🛠 "+np+" plan(s) d'intervention ouvert(s)");
         bilan.push("Rapport du "+otFr(cle)+" : "+r.clubs.length+" clubs, "+r.avis.length+" avis adhérents dont "+bas+" à 3/5 ou moins"+(n?", "+n+" rappel(s) créé(s) pour les traiter":""));
         logChange("Import Member Happiness du "+otFr(cle)+" : "+r.avis.length+" avis, "+n+" rappel(s)");
       }catch(e){bilan.push(f.name+" : ⚠ "+e.message)}
@@ -1060,6 +1060,8 @@ function otCheck(){
   // Notifications ajoutées depuis l'appli Claude (en fin de liste) : on les remet en tête, par date
   const N=DATA.notifications||[];if(N.some((n,i)=>i>0&&String(n.time||"")>String(N[i-1].time||""))){N.sort((a,b)=>String(b.time||"").localeCompare(String(a.time||"")));if(N.length>100)DATA.notifications=N.slice(0,100);saveData();try{renderTabs()}catch(e){}}
   try{if(otGoogleSnapshot())saveData()}catch(err){}
+  // Plans d'intervention du dernier rapport Member Happiness (rapports importés avant la mise à jour)
+  try{const mh=DATA.mh;if(mh&&mh.rapports){const ks=Object.keys(mh.rapports).sort();const k=ks[ks.length-1];const r=k&&mh.rapports[k];if(r&&!r.plansFaits){r.plansFaits=true;const np=otPlansDepuisRapport(r,k);if(np)addNotification("🛠 Plans d'intervention",np+" plan(s) ouvert(s) d'après le rapport Member Happiness du "+otFr(k),"warning");saveData();try{render()}catch(e){}}}}catch(err){}
   if(new Date().getDay()===1&&new Date().getHours()>=6&&s.lastRecap!==t){s.lastRecap=t;addNotification("📅 Ta semaine",otRecapTexte(otRecapSemaine()),"info")}
   if(new Date().getHours()>=8&&s.lastAlert!==t){
     s.lastAlert=t;
