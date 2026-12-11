@@ -383,7 +383,11 @@ window.otImportWorkday=function(){
 window.otImportSmartsheet=function(){
   otPickFile(".xlsx,.xls,.csv",async f=>{
     try{
-      const {headers,rows}=await otReadTable(f);
+      const lu=await otReadTable(f);const tous=lu.rows.length;
+      const tag=lu.rows.map(r=>({r,club:otFindClub(lu.headers.map(h=>r[h] instanceof Date?"":r[h]).join(" | "))}));
+      const miens=tag.filter(x=>x.club);const filtre=miens.length>0;
+      const rows=filtre?miens.map(x=>({"Club":otKP(x.club),...x.r})):lu.rows;
+      const headers=filtre?["Club",...lu.headers.filter(h=>h!=="Club")]:lu.headers;
       const cols=headers.slice(0,20);
       let key=otCol(cols,[/^(id|n|no|numero|ref|reference)$/,/(row id|identifiant)/,/(agent|collaborat|nom)/])||cols[0];
       const vals=rows.map(r=>String(r[key]??"").trim());
@@ -393,11 +397,11 @@ window.otImportSmartsheet=function(){
       const ag=otAG();const old=ag.smartsheet.rows||[];
       const ch=ag.smartsheet.last?otDiff(old,lignes,x=>JSON.stringify(x.cells),x=>x.key+" ("+cols.filter(c=>c!==key).map(c=>x.cells[c]).filter(Boolean).slice(0,3).join(" · ")+")",""):[];
       ch.forEach(c=>{if(c.t==="modif"){const k=c.txt.split(" (")[0];const a=old.find(x=>x.key===k),b=lignes.find(x=>x.key===k);if(a&&b){const diffs=cols.filter(col=>a.cells[col]!==b.cells[col]);c.txt=k+" : "+diffs.map(col=>col+" « "+(a.cells[col]||"vide")+" » → « "+(b.cells[col]||"vide")+" »").slice(0,3).join(", ")}}});
-      ag.smartsheet={cols,rows:lignes,key,last:new Date().toISOString(),fichier:f.name,total:rows.length};
+      ag.smartsheet={cols,rows:lignes,key,last:new Date().toISOString(),fichier:f.name,total:rows.length,ignorees:tous-rows.length,filtre};
       if(JSON.stringify(ag.smartsheet).length>350000){ag.smartsheet.rows=lignes.slice(0,200);showToast("⚠ Fichier volumineux : 200 premières lignes gardées")}
       otRecordChanges("Smartsheet",ch);
       otSave("Import Smartsheet ("+f.name+") : "+lignes.length+" lignes ("+ch.length+" changement(s))");
-      showToast("✓ "+lignes.length+" lignes Smartsheet importées");
+      showToast(filtre?"✓ "+lignes.length+" lignes de tes clubs gardées ("+(tous-rows.length)+" d'autres clubs ignorées)":"⚠ Aucun de tes clubs reconnu : "+lignes.length+" lignes importées sans filtre");
     }catch(e){showToast("⚠ "+e.message)}
   });
 };
@@ -429,7 +433,7 @@ function otRenderAgendas(){
   const q=otNorm(window._otSsQ||"");const ss=ag.smartsheet;
   const lignes=(ss.rows||[]).filter(r=>!q||otNorm(Object.values(r.cells).join(" ")).includes(q));
   const smartsheet=`<div class="panel"><div class="panel-header"><span class="panel-title">📋 Extraction Smartsheet</span><button class="btn-add" onclick="otImportSmartsheet()">📥 Importer l'extraction</button></div>
-    <div style="padding:10px 20px;font-size:12px;color:#6B7280">Dernier import : ${ss.last?fmtDate(ss.last)+" ("+otEsc(ss.fichier||"")+", "+(ss.rows||[]).length+" lignes)":"jamais"}. Dans Smartsheet : Fichier → Exporter → Exporter vers Microsoft Excel, puis importe le fichier ici. Les lignes ajoutées, modifiées ou supprimées depuis le dernier import te sont notifiées.</div>
+    <div style="padding:10px 20px;font-size:12px;color:#6B7280">Dernier import : ${ss.last?fmtDate(ss.last)+" ("+otEsc(ss.fichier||"")+", "+(ss.rows||[]).length+" lignes de tes clubs"+(ss.ignorees?", "+ss.ignorees+" d'autres clubs ignorées":"")+")":"jamais"}. Dans Smartsheet : Fichier → Exporter → Exporter vers Microsoft Excel, puis importe le fichier ici. Les lignes ajoutées, modifiées ou supprimées depuis le dernier import te sont notifiées.</div>
     ${(ss.rows||[]).length?`<div style="padding:0 20px 8px"><input id="otSsQ" class="form-input" placeholder="Rechercher dans l'extraction…" value="${otEsc(window._otSsQ||"")}" oninput="otSsFiltre(this.value)"></div><div style="overflow-x:auto;max-height:420px;overflow-y:auto;padding:0 12px 14px"><table class="data-table"><thead><tr>${ss.cols.map(c=>`<th>${otEsc(c)}</th>`).join("")}</tr></thead><tbody>${lignes.slice(0,200).map(r=>`<tr>${ss.cols.map(c=>`<td style="font-size:12px">${otEsc(r.cells[c])}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`:""}</div>`;
   return changes+outlook+workday+smartsheet;
 }
