@@ -391,6 +391,7 @@ const TABS=[
   {id:"xurrent",label:"Tickets Xurrent",icon:"🎫"},
   {id:"pilotage",label:"Pilotage",icon:"🧭"},
   {id:"agendas",label:"Agendas & imports",icon:"🗓"},
+  {id:"anj",label:"ANJ",icon:"🚫"},
   {id:"documents",label:"Modèles & dossiers",icon:"🗂"},
   {id:"cv",label:"Recrutement / CV",icon:"📄"},
   {id:"avis",label:"Avis Google",icon:"⭐"},
