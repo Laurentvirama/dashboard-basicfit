@@ -1,4 +1,4 @@
-const CACHE_NAME="bf-dashboard-v20";
+const CACHE_NAME="bf-dashboard-v21";
 const CORE_ASSETS=["./index.html","./manifest.json","./style.css","./absences.js","./prestataires.js","./integration.js","./smartsheet.js","./outils.js","./anj.js","./fiche_disciplinaire.pdf","./app.js","./claude-assistant.js","./icon-192.png","./icon-512.png"];
 
 self.addEventListener("install",e=>{
