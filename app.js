@@ -387,6 +387,7 @@ const TABS=[
   {id:"calendrier",label:"Calendrier",icon:"📆"},
   {id:"reminders",label:"Rappels",icon:"⏰"},
   {id:"followups",label:"Relances tickets",icon:"🔄"},
+  {id:"mh",label:"Member Happiness",icon:"😊"},
   {id:"xurrent",label:"Tickets Xurrent",icon:"🎫"},
   {id:"pilotage",label:"Pilotage",icon:"🧭"},
   {id:"agendas",label:"Agendas & imports",icon:"🗓"},

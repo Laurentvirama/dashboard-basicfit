@@ -744,6 +744,7 @@ function otSuggestions(){
   if(vides.length)S.push({niv:2,txt:`${vides.length} créneau(x) sans agent dans Smartsheet cette semaine : ${vides.slice(0,4).map(x=>otKP(x.club)+" "+new Date(x.date+"T12:00:00").toLocaleDateString("fr-FR",{weekday:"short",day:"numeric"})+" "+x.debut+"–"+x.fin).join(", ")}`,action:`activeTab='agendas';render()`,bouton:"Smartsheet"});
   const conf=otConflits().filter(c=>c.date<=otAddDays(t,7));
   if(conf.length)S.push({niv:2,txt:`${conf.length} conflit(s) entre tes shifts et ton agenda Outlook : ${conf.slice(0,3).map(c=>otFr(c.date)+" "+c.shift+" / "+c.rdv).join(" · ")}`,action:`activeTab='calendrier';render()`,bouton:"Calendrier"});
+  {const ks=Object.keys(otMH().rapports).sort();const r=ks.length?otMH().rapports[ks[ks.length-1]]:null;if(r){const n=r.avis.filter((a,i)=>a.note<=3&&!(r.traites||[]).includes(i)).length;if(n)S.push({niv:1,txt:`${n} avis Member Happiness à 3/5 ou moins à traiter (rapport du ${otFr(r.date)})`,action:`activeTab='mh';render()`,bouton:"Member Happiness"})}}
   const ch=otAG().changes.filter(c=>!c.lu);if(ch.length)S.push({niv:1,txt:`${ch.reduce((x,c)=>x+c.total,0)} changement(s) non vus dans les agendas importés`,action:`activeTab='agendas';render()`,bouton:"Voir"});
   return S.sort((a,b)=>b.niv-a.niv);
 }
@@ -855,14 +856,109 @@ window.otImportCVs=function(){
   },true);
 };
 
+
+// ═══════════════════════════════════════════════════════════════════════
+// 6. MEMBER HAPPINESS (rapports Power BI hebdomadaires en PDF)
+// ═══════════════════════════════════════════════════════════════════════
+const OT_MOIS_EN=["jan","feb","mar","apr","may","jun","jul","aug","sep","oct","nov","dec"];
+const OT_MOIS_FR=["janv.","févr.","mars","avr.","mai","juin","juil.","août","sept.","oct.","nov.","déc."];
+const OT_CAT_FR={CROWDEDNESS:"Affluence",ATMOSPHERE:"Ambiance",EQUIPMENT:"Équipement",HYGIENE:"Hygiène",STAFF:"Personnel",WORKOUT:"Entraînement"};
+function otMH(){if(!DATA.mh)DATA.mh={rapports:{},classement:null};if(!DATA.mh.rapports)DATA.mh.rapports={};return DATA.mh}
+async function otPdfLignes(f){
+  const ok=await otLoadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",()=>!!window.pdfjsLib);if(!ok)throw new Error("Lecteur PDF indisponible");
+  pdfjsLib.GlobalWorkerOptions.workerSrc="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+  const pdf=await pdfjsLib.getDocument({data:await f.arrayBuffer()}).promise;const out=[];
+  for(let p=1;p<=pdf.numPages;p++){const c=await (await pdf.getPage(p)).getTextContent();const L={};
+    c.items.forEach(i=>{if(!String(i.str).trim())return;const y=Math.round(i.transform[5]/3)*3;(L[y]=L[y]||[]).push(i)});
+    Object.keys(L).map(Number).sort((a,b)=>b-a).forEach(y=>out.push(L[y].sort((a,b)=>a.transform[4]-b.transform[4]).map(i=>String(i.str).trim()).filter(Boolean)));}
+  return out;
+}
+function otDateEn(t){const m=String(t).match(/^(january|february|march|april|may|june|july|august|september|october|november|december)\s+(\d{1,2}),\s*(\d{4})$/i);if(!m)return "";const i=["january","february","march","april","may","june","july","august","september","october","november","december"].indexOf(m[1].toLowerCase());return m[3]+"-"+String(i+1).padStart(2,"0")+"-"+m[2].padStart(2,"0")}
+function otParseMH(lignes){
+  const r={clubs:[],cm:null,avis:[],classement:null,mois:[]};let cat="";
+  const head=lignes.find(l=>l[0]==="Club Name");if(head)r.mois=head.slice(1).filter(x=>OT_MOIS_EN.includes(x.toLowerCase().slice(0,3))).map(x=>x.toLowerCase().slice(0,3));
+  const nb=r.mois.length||12;
+  lignes.forEach(l=>{
+    const t=l.join(" ");
+    if(/^Basic-Fit /.test(l[0])&&l.length>=3){
+      const vals=l.slice(1).filter(x=>/^\d\.\d{2}$/.test(x)).slice(0,nb).map(Number);const g=l.slice(1).find(x=>/^\d\.\d$/.test(x));
+      const club=otFindClub(l[0]);if(club&&vals.length)r.clubs.push({club,nom:l[0],mois:vals,google:g?Number(g):null});return;
+    }
+    if(/virama/i.test(l[0])&&l.slice(1).filter(x=>/^\d\.\d{2}$/.test(x)).length>=3&&!r.cm){r.cm=l.slice(1).filter(x=>/^\d\.\d{2}$/.test(x)).map(Number);return}
+    if(l.length===1&&/^(CROWDEDNESS|ATMOSPHERE|EQUIPMENT|HYGIENE|STAFF|WORKOUT)$/.test(l[0])){cat=l[0];return}
+    const d=otDateEn(l[0]);
+    if(d&&cat&&l.length>=3){const note=l.find((x,i)=>i>=2&&/^[1-5]$/.test(x));const iN=l.indexOf(note);const club=otFindClub(l[1]);
+      if(note&&club)r.avis.push({cat,date:d,club,note:+note,commentaire:l.slice(iN+1).join(" ").replace(/\s+/g," ").trim().slice(0,300)});return}
+  });
+  // Classement (rapport « Scoreboard »)
+  const rangs=lignes.filter(l=>/^20\d\d( Q\d)?$/.test(l[0])&&/^\d+$/.test(l[1]||""));
+  if(rangs.length){const moi=rangs.filter(l=>/virama/i.test(l.join(" ")));
+    const bloc=per=>{const all=rangs.filter(l=>l[0]===per);const m=moi.find(l=>l[0]===per);return m?{periode:per,rang:+m[1],sur:Math.max(...all.map(l=>+l[1])),score:Number(m[m.length-1]),premier:(all.find(l=>l[1]==="1")||[]).slice(2).join(" ")}:null};
+    const pers=[...new Set(rangs.map(l=>l[0]))];r.classement=pers.map(bloc).filter(Boolean);}
+  return r;
+}
+function otProchainOuvre(iso){let d=iso;do{d=otAddDays(d,1)}while([0,6].includes(new Date(d+"T12:00:00").getDay()));return d}
+function otMHRappels(rap,cle){
+  const t=otToday();const jour=t>cle?otProchainOuvre(otAddDays(t,-1)):otProchainOuvre(otAddDays(cle,-1));let n=0;
+  const existe=titre=>(DATA.reminders||[]).some(r=>r.title===titre);
+  rap.avis.filter(a=>a.note<=3).forEach(a=>{const titre=otKP(a.club)+" — avis "+(OT_CAT_FR[a.cat]||a.cat)+" "+a.note+"/5 du "+otFr(a.date)+" : « "+a.commentaire.slice(0,80)+" » — à traiter";if(existe(titre))return;addReminder(titre,jour,a.note<=2?"09:30":"10:30",a.note<=2?"haute":"normale",a.club);n++});
+  rap.clubs.forEach(c=>{const m=c.mois.length-1;if(m<1)return;const a=c.mois[m],b=c.mois[m-1];if(b-a>=0.2){const titre=otKP(c.club)+" — Member Happiness en baisse : "+a.toFixed(2)+" ce mois-ci contre "+b.toFixed(2)+" le mois dernier — point avec l'équipe";if(existe(titre))return;addReminder(titre,jour,"11:00","haute",c.club);n++}});
+  return n;
+}
+window.otImportMH=function(){
+  otPickFile(".pdf",async files=>{
+    const bilan=[];const mh=otMH();const auto=mh.rappelsAuto!==false;
+    for(const f of files){
+      try{
+        const r=otParseMH(await otPdfLignes(f));
+        const cle=(f.name.match(/(20\d\d-\d\d-\d\d)/)||[])[1]||otToday();
+        if(r.classement&&r.classement.length&&!r.clubs.length&&!r.avis.length){mh.classement={date:cle,blocs:r.classement};bilan.push("Classement du "+otFr(cle)+" : "+r.classement.map(b=>b.periode+" "+b.rang+"e sur "+b.sur+" ("+b.score.toFixed(2)+")").join(" · "));continue}
+        if(!r.clubs.length&&!r.avis.length){bilan.push(f.name+" : ⚠ format non reconnu");continue}
+        const ancien=mh.rapports[cle];
+        mh.rapports[cle]={date:cle,fichier:f.name,mois:r.mois,clubs:r.clubs,cm:r.cm,avis:r.avis,import:new Date().toISOString(),traites:ancien?ancien.traites||[]:[]};
+        const ks=Object.keys(mh.rapports).sort();ks.slice(0,Math.max(0,ks.length-12)).forEach(k=>delete mh.rapports[k]);
+        const n=auto?otMHRappels(r,cle):0;const bas=r.avis.filter(a=>a.note<=3).length;
+        bilan.push("Rapport du "+otFr(cle)+" : "+r.clubs.length+" clubs, "+r.avis.length+" avis adhérents dont "+bas+" à 3/5 ou moins"+(n?", "+n+" rappel(s) créé(s) pour les traiter":""));
+        logChange("Import Member Happiness du "+otFr(cle)+" : "+r.avis.length+" avis, "+n+" rappel(s)");
+      }catch(e){bilan.push(f.name+" : ⚠ "+e.message)}
+    }
+    saveData();render();
+    showModal(`<div class="form-title">😊 Import Member Happiness</div><div style="font-size:13px;line-height:1.8">${bilan.map(b=>"<div>"+otEsc(b)+"</div>").join("")}</div><div class="form-actions"><button class="form-submit" onclick="closeModal()">OK</button></div>`);
+  },true);
+};
+window.otMHChoix=function(v){otMH().courant=v;render()};
+window.otMHAuto=function(v){otMH().rappelsAuto=v;saveData()};
+window.otMHRappel=function(cle,i){const rap=otMH().rapports[cle];const a=rap&&rap.avis[i];if(!a)return;const titre=otKP(a.club)+" — avis "+(OT_CAT_FR[a.cat]||a.cat)+" "+a.note+"/5 du "+otFr(a.date)+" : « "+a.commentaire.slice(0,80)+" » — à traiter";if((DATA.reminders||[]).some(r=>r.title===titre)){showToast("Rappel déjà créé");return}addReminder(titre,otProchainOuvre(otAddDays(otToday(),-1)),"10:00",a.note<=2?"haute":"normale",a.club);render();showToast("📅 Rappel créé")};
+window.otMHTraite=function(cle,i){const rap=otMH().rapports[cle];if(!rap)return;rap.traites=rap.traites||[];const k=rap.traites.indexOf(i);if(k>=0)rap.traites.splice(k,1);else rap.traites.push(i);otSave()};
+function otRenderMH(){
+  const mh=otMH();const ks=Object.keys(mh.rapports).sort();const cle=mh.courant&&mh.rapports[mh.courant]?mh.courant:ks[ks.length-1];const rap=cle?mh.rapports[cle]:null;
+  const entete=`<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">😊 Member Happiness</span><span style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${ks.length?`<select class="form-select" style="font-size:12px;padding:4px" onchange="otMHChoix(this.value)">${ks.slice().reverse().map(k=>`<option value="${k}" ${k===cle?"selected":""}>Rapport du ${otFr(k)}</option>`).join("")}</select>`:""}<button class="btn-add" onclick="otImportMH()">📥 Importer les rapports PDF</button></span></div>
+    <div style="padding:10px 20px;font-size:12px;color:#6B7280">Importe chaque semaine les PDF Power BI « Member Happiness » et « Ranking » (plusieurs à la fois). <label><input type="checkbox" ${mh.rappelsAuto!==false?"checked":""} onchange="otMHAuto(this.checked)"> Créer automatiquement un rappel pour chaque avis à 3/5 ou moins et pour chaque club en baisse</label> : tu les traites dans la semaine qui suit.</div></div>`;
+  if(!rap)return entete+'<div class="panel"><div class="empty-state" style="padding:20px">Aucun rapport importé</div></div>';
+  const n=rap.mois.length;const mm=i=>OT_MOIS_FR[OT_MOIS_EN.indexOf(rap.mois[i])]||"";
+  const cls=mh.classement;
+  const classement=cls?`<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">🏆 Classement des Cluster Managers</span><span style="font-size:12px;color:#6B7280">au ${otFr(cls.date)}</span></div><div style="padding:12px 20px;display:flex;gap:24px;flex-wrap:wrap">${cls.blocs.map(b=>`<div><div style="font-size:12px;color:#6B7280">${otEsc(b.periode)}</div><div style="font-size:22px;font-weight:800">${b.rang}<span style="font-size:13px;font-weight:600">e / ${b.sur}</span></div><div style="font-size:12px">moyenne ${b.score.toFixed(2)}${b.premier?` · 1er : ${otEsc(b.premier)}`:""}</div></div>`).join("")}</div></div>`:"";
+  const fl=(a,b)=>a==null||b==null?"":a-b>=0.05?'<span style="color:#16A34A">▲</span>':b-a>=0.05?'<span style="color:#DC2626">▼</span>':'<span style="color:#9CA3AF">=</span>';
+  const table=`<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">📊 Score par club</span>${rap.cm?`<span style="font-size:12px;color:#6B7280">Ton cluster : ${rap.cm[rap.cm.length-1].toFixed(2)} ${fl(rap.cm[rap.cm.length-1],rap.cm[rap.cm.length-2])} (${mm(n-1)})</span>`:""}</div>
+    <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Club</th>${[n-3,n-2,n-1].filter(i=>i>=0).map(i=>`<th>${mm(i)}</th>`).join("")}<th></th><th>Google</th></tr></thead><tbody>
+    ${rap.clubs.map(c=>{const a=c.mois[n-1],b=c.mois[n-2];return `<tr style="${b-a>=0.2?"background:#FEF2F2":""}"><td><strong>${otEsc(otKP(c.club))}</strong></td>${[n-3,n-2,n-1].filter(i=>i>=0).map(i=>`<td style="${c.mois[i]<4?"color:#DC2626;font-weight:600":""}">${c.mois[i]!=null?c.mois[i].toFixed(2):"—"}</td>`).join("")}<td>${fl(a,b)}</td><td>${c.google!=null?c.google.toFixed(1):"—"}</td></tr>`}).join("")}
+    </tbody></table></div></div>`;
+  const avis=rap.avis.map((a,i)=>({...a,i})).sort((x,y)=>x.note-y.note||y.date.localeCompare(x.date));
+  const liste=`<div class="panel"><div class="panel-header"><span class="panel-title">💬 Avis adhérents de la semaine (${rap.avis.length})</span><span style="font-size:12px;color:#6B7280">${rap.avis.filter(a=>a.note<=3).length} à 3/5 ou moins</span></div>
+    <div style="overflow-x:auto"><table class="data-table"><thead><tr><th>Note</th><th>Club</th><th>Thème</th><th>Commentaire</th><th>Date</th><th></th></tr></thead><tbody>
+    ${avis.map(a=>{const tr=(rap.traites||[]).includes(a.i);return `<tr style="${tr?"opacity:.5":a.note<=2?"background:#FEF2F2":a.note===3?"background:#FFF7ED":""}"><td><strong>${a.note}/5</strong></td><td>${otEsc(otKP(a.club))}</td><td>${otEsc(OT_CAT_FR[a.cat]||a.cat)}</td><td>${otEsc(a.commentaire)}</td><td>${otFr(a.date)}</td><td style="white-space:nowrap">${a.note<=3?`<button class="btn-secondary" style="font-size:11px" onclick="otMHRappel('${cle}',${a.i})">📅 Rappel</button> `:""}<button class="btn-secondary" style="font-size:11px" onclick="otMHTraite('${cle}',${a.i})">${tr?"↺":"✓ Traité"}</button></td></tr>`}).join("")}
+    </tbody></table></div></div>`;
+  return entete+classement+table+liste;
+}
 // ═══════════════════════════════════════════════════════════════════════
 // Onglets, badges et alertes
 // ═══════════════════════════════════════════════════════════════════════
-window.OUTILS_TABS={xurrent:otRenderXurrent,agendas:otRenderAgendas,documents:otRenderDocuments,pilotage:otRenderPilotage};
+window.OUTILS_TABS={mh:otRenderMH,xurrent:otRenderXurrent,agendas:otRenderAgendas,documents:otRenderDocuments,pilotage:otRenderPilotage};
 function otBadge(id){
   try{
     if(id==="xurrent"){const n=otARelancer().filter(x=>x.due).length;return n?`<span class="tab-badge" style="background:#FE7F00">${n}</span>`:""}
     if(id==="agendas"){const n=(otAG().changes||[]).filter(c=>!c.lu).length;return n?`<span class="tab-badge" style="background:#FE7F00">${n}</span>`:""}
+    if(id==="mh"){const ks=Object.keys(otMH().rapports).sort();const r=ks.length?otMH().rapports[ks[ks.length-1]]:null;const n=r?r.avis.filter((a,i)=>a.note<=3&&!(r.traites||[]).includes(i)).length:0;return n?`<span class="tab-badge" style="background:#FE7F00">${n}</span>`:""}
     if(id==="documents"){const n=(otDocs().generes||[]).filter(d=>d.aImprimer).length;return n?`<span class="tab-badge" style="background:#FE7F00">${n}</span>`:""}
     if(id==="pilotage"){const n=otSuggestions().filter(x=>x.niv===2).length;return n?`<span class="tab-badge">${n}</span>`:""}
   }catch(e){}
