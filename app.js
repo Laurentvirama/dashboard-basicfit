@@ -223,6 +223,7 @@ function checkReminders(){
   checkAbsencesAlerts();
   checkIntegrationAlerts();
   checkGoogleReviewsAge();
+  if(typeof auditCheck==="function")auditCheck();
   const now=new Date();
   (DATA.reminders||[]).forEach(r=>{
     if(!r.done&&!r.notified&&new Date(r.datetime)<=now){
@@ -392,6 +393,7 @@ const TABS=[
   {id:"pilotage",label:"Pilotage",icon:"🧭"},
   {id:"agendas",label:"Agendas & imports",icon:"🗓"},
   {id:"anj",label:"ANJ",icon:"🚫"},
+  {id:"audit",label:"Audits",icon:"🔍"},
   {id:"documents",label:"Modèles & dossiers",icon:"🗂"},
   {id:"cv",label:"Recrutement / CV",icon:"📄"},
   {id:"avis",label:"Avis Google",icon:"⭐"},
