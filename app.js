@@ -1104,7 +1104,7 @@ function renderContent(){
     const cvTous=[...DATA.cvs].map(cv=>{
       const match=matchCVScore(cv.skills||[],requiredSkills);
       return {...cv,matchScore:match.score,matchData:match,cat:cvCategorie(cv)};
-    }).sort((a,b)=>CV_CAT[a.cat].ordre-CV_CAT[b.cat].ordre||b.matchScore-a.matchScore);
+    }).sort((a,b)=>b.matchScore-a.matchScore||CV_CAT[a.cat].ordre-CV_CAT[b.cat].ordre);
     const filtreP=window.cvFiltreProfil||"tous";
     const cvSorted=filtreP==="tous"?cvTous:cvTous.filter(c=>c.cat===filtreP);
     const nbCat=k=>cvTous.filter(c=>c.cat===k).length;
@@ -1132,8 +1132,8 @@ function renderContent(){
       <div class="panel" style="margin-bottom:14px;border-left:3px solid #0D9488">
         <div class="panel-header"><span class="panel-title">🎯 Profil recherché (tri automatique)</span></div>
         <div style="padding:10px 20px;font-size:12px;color:#4B5563;line-height:1.6">
-          <strong>En tête de liste :</strong> peu d'expérience (${CV_MAX_ANNEES_CIBLE} ans ou moins), sans parcours RH, coach / diplôme sportif (BPJEPS, STAPS) ni poste de manager : des personnes qui cherchent un emploi d'agent et qui ont de bonnes chances de rester.<br>
-          <strong>En bas de liste :</strong> profils surqualifiés pour le poste (RH, coach, manager, ${CV_MIN_ANNEES_SURQUALIF} ans d'expérience ou plus), qui risquent de partir dès qu'un poste correspondant se présente.<br>
+          <strong>Ordre de la liste :</strong> du CV le plus compatible avec la fiche de poste au moins compatible ; à score égal, le profil ciblé passe devant.<br><strong>🎯 Profil ciblé :</strong> peu d'expérience (${CV_MAX_ANNEES_CIBLE} ans ou moins), sans parcours RH, coach / diplôme sportif (BPJEPS, STAPS) ni poste de manager : des personnes qui cherchent un emploi d'agent et qui ont de bonnes chances de rester.<br>
+          <strong>⚠ Surqualifié :</strong> profils surqualifiés pour le poste (RH, coach, manager, ${CV_MIN_ANNEES_SURQUALIF} ans d'expérience ou plus), qui risquent de partir dès qu'un poste correspondant se présente.<br>
           <span style="color:#6B7280">Aide au tri uniquement : relis toujours le CV, corrige le profil avec ✎ si l'analyse se trompe, et ne te base jamais sur l'âge.</span>
           <div style="margin-top:8px"><strong>Compétences de la fiche de poste Agent d'accueil</strong> (★ = tâche principale, compte double) :</div>
           <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px">${CV_FICHE_AGENT.map(c=>`<span class="cv-skill match" title="${c.fiche}">${c.p>1?'★ ':''}${c.s}</span>`).join("")}</div>
@@ -1145,7 +1145,7 @@ function renderContent(){
       </div>
 
       <div class="panel">
-        <div class="panel-header"><span class="panel-title">Candidatures triées par profil puis compatibilité avec la fiche de poste (${cvSorted.length})</span></div>
+        <div class="panel-header"><span class="panel-title">Candidatures triées de la plus compatible à la moins compatible avec la fiche de poste (${cvSorted.length})</span></div>
         ${cvSorted.length===0?'<div class="empty-state"><div class="empty-state-icon">📄</div><div>Aucun CV enregistré</div></div>':
         cvSorted.map(cv=>{
           const matchClass=cv.matchScore>=70?'top-match':cv.matchScore>=40?'good-match':'low-match';
