@@ -882,6 +882,42 @@ function otRenderPilotage(){
 // 5. IMPORT DE CV (PDF, Word, texte) pour le tri
 // ═══════════════════════════════════════════════════════════════════════
 const OT_CV_MOTS=[["Accueil clientèle",/(accueil|hote|hotesse|reception|relation client|service client)/],["Vente / Objectifs",/(vente|vendeu|commercial|objectif|conseill)/],["Ménage / Entretien",/(menage|entretien|nettoyage|proprete|agent d.entretien)/],["Ouverture / Fermeture",/(ouverture|fermeture)/],["Encaissement",/(caisse|encaissement|caissier)/],["Gestion des plaintes",/(reclamation|litige|plainte|conflit)/],["Sport / Fitness",/(sport|fitness|musculation|coach|salle de sport|staps|bpjeps)/],["Communication",/(communication|anglais|langue|bilingue)/],["Ponctualité",/(ponctu|rigueur|assidu)/],["Travail en équipe",/(equipe|collabor)/],["Autonomie",/(autonom|initiative)/],["Polyvalence",/(polyval|adaptab)/]];
+// Profil recherché : peu d'expérience, pas de profil RH / coach / manager (qui viseraient un autre poste et partiraient vite).
+// Seuls des critères professionnels sont lus (jamais l'âge ni la date de naissance).
+const OT_CV_PROFIL={
+  rh:/(ressources humaines|\brh\b|\bdrh\b|\bhrbp\b|charge(e)? de recrutement|recruteu|talent acquisition|gestionnaire (de )?paie|responsable paie|gestion du personnel|assistant(e)? rh)/,
+  coach:/(coach|bpjeps|staps|preparateur physique|educat(eur|rice) sporti|personal trainer|moniteur (de )?(sport|fitness|musculation)|instructeur)/,
+  manager:/(manager|management d.equipe|responsable (de |d.|du )?(magasin|boutique|equipe|secteur|rayon|site|salle|club|agence|restaurant|point de vente)|chef d.equipe|directeur|directrice|gerant|team leader|superviseu)/,
+  recherche:/(recherche (d.un |un )?(emploi|poste|cdi|travail)|en recherche active|disponible immediatement|disponibilite immediate)/
+};
+function otAnneesExperience(texte){
+  const lignes=String(texte||"").split(/\n/);let enFormation=false;const iv=[];let declare=0;
+  const now=new Date(),anNow=now.getFullYear()+now.getMonth()/12;
+  for(const l0 of lignes){
+    const l=otNorm(l0);if(!l)continue;
+    if(/^(formations?|diplomes?|etudes|scolarite|education|cursus)\b/.test(l)&&l.length<40){enFormation=true;continue}
+    if(/^(experiences?|parcours professionnel|emplois?|postes? occupes?)\b/.test(l)&&l.length<45){enFormation=false;continue}
+    const d=l.match(/(\d{1,2})\s*ans? d.experience/);if(d)declare=Math.max(declare,+d[1]);
+    if(enFormation||/(\bbac\b|\bbts\b|\bdut\b|licence|master|diplome|lycee|college|universite|ecole|formation|cap |brevet)/.test(l))continue;
+    const re=/(?:(\d{1,2})[\/.\-])?((?:19|20)\d{2})\s*(?:-|–|—|a|au|jusqu.a)\s*(?:(\d{1,2})[\/.\-])?((?:19|20)\d{2}|aujourd.hui|ce jour|present|actuel(?:lement)?|maintenant|en cours)/g;let m;
+    while((m=re.exec(l))){
+      const a=+m[2]+(m[1]?(+m[1]-1)/12:0);
+      const b=/^\d/.test(m[4])?+m[4]+(m[3]?(+m[3]-1)/12:0.5):anNow;
+      if(b>=a&&b-a<45&&a<=anNow)iv.push([a,Math.min(b,anNow)]);
+    }
+  }
+  iv.sort((x,y)=>x[0]-y[0]);let tot=0,cur=null;
+  for(const [a,b] of iv){if(!cur||a>cur[1]){if(cur)tot+=cur[1]-cur[0];cur=[a,b]}else cur[1]=Math.max(cur[1],b)}
+  if(cur)tot+=cur[1]-cur[0];
+  const ans=Math.max(Math.round(tot),declare);
+  return iv.length||declare?Math.min(ans,40):null;
+}
+function otProfilCV(texte){
+  const tn=otNorm(texte);
+  if(!tn)return {analyse:false};
+  return {analyse:true,rh:OT_CV_PROFIL.rh.test(tn),coach:OT_CV_PROFIL.coach.test(tn),manager:OT_CV_PROFIL.manager.test(tn),recherche:OT_CV_PROFIL.recherche.test(tn),annees:otAnneesExperience(texte)};
+}
+window.otProfilCV=otProfilCV;
 async function otTexteFichier(f){
   if(/\.pdf$/i.test(f.name)){
     const ok=await otLoadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",()=>!!window.pdfjsLib);if(!ok)return "";
@@ -912,7 +948,7 @@ window.otImportCVs=function(){
       const tn=otNorm(texte);
       const skills=OT_CV_MOTS.filter(([,re])=>re.test(tn)).map(([s])=>s);
       const club=otFindClub(texte.slice(0,2000));
-      DATA.cvs.push({id:Date.now()+n,name:nom,phone:tel,email,club:club||"Tous",contrat:"Temps plein 35h",dispo:"",skills,note:"Importé depuis « "+f.name+" »"+(texte?"":" (texte non lisible : compléter à la main)"),status:"nouveau",dateRecu:otToday(),rating:0,fichier:f.name});
+      DATA.cvs.push({id:Date.now()+n,name:nom,phone:tel,email,club:club||"Tous",contrat:"Temps plein 35h",dispo:"",skills,profil:otProfilCV(texte),note:"Importé depuis « "+f.name+" »"+(texte?"":" (texte non lisible : compléter à la main)"),status:"nouveau",dateRecu:otToday(),rating:0,fichier:f.name});
       n++;
     }
     if(n)addNotification("📄 "+n+" CV importé(s)","À trier dans Recrutement / CV","info");
