@@ -881,7 +881,26 @@ function otRenderPilotage(){
 // ═══════════════════════════════════════════════════════════════════════
 // 5. IMPORT DE CV (PDF, Word, texte) pour le tri
 // ═══════════════════════════════════════════════════════════════════════
-const OT_CV_MOTS=[["Accueil clientèle",/(accueil|hote|hotesse|reception|relation client|service client)/],["Vente / Objectifs",/(vente|vendeu|commercial|objectif|conseill)/],["Ménage / Entretien",/(menage|entretien|nettoyage|proprete|agent d.entretien)/],["Ouverture / Fermeture",/(ouverture|fermeture)/],["Encaissement",/(caisse|encaissement|caissier)/],["Gestion des plaintes",/(reclamation|litige|plainte|conflit)/],["Sport / Fitness",/(sport|fitness|musculation|coach|salle de sport|staps|bpjeps)/],["Communication",/(communication|anglais|langue|bilingue)/],["Ponctualité",/(ponctu|rigueur|assidu)/],["Travail en équipe",/(equipe|collabor)/],["Autonomie",/(autonom|initiative)/],["Polyvalence",/(polyval|adaptab)/]];
+// Critères tirés de la fiche de poste « Agent d'accueil (H/F) » Basic-Fit — poids 2 = tâche ou exigence principale de la fiche
+const CV_FICHE_AGENT=[
+  {s:"Accueil clientèle",p:2,re:/(accueil|hote|hotesse|reception|relation client|service client|clientele)/,fiche:"Premier interlocuteur des membres, accueil enthousiaste et convivial"},
+  {s:"Vente / Objectifs",p:2,re:/(vente|vendeu|commercial|objectif|conseill|adhesion|abonnement|fidelis|prospect)/,fiche:"Sens commercial : nouvelles adhésions et fidélisation"},
+  {s:"Ménage / Entretien",p:2,re:/(menage|entretien|nettoyage|proprete|rangement|hygiene)/,fiche:"Nettoyage et rangement intérieur / extérieur, hygiène du club"},
+  {s:"Sécurité / Contrôle d'accès",p:2,re:/(securite|controle d.acces|surveillance|filtrage|gardien|\bssiap\b|\bsst\b|secouris|premiers secours|\bpsc ?1\b)/,fiche:"Contrôle des cartes de membre, ordre, sécurité et tranquillité"},
+  {s:"Horaires flexibles (soirs / week-ends)",p:2,re:/(week.?end|soiree|\bsoirs?\b|horaires decales|horaires flexibles|travail de nuit|flexib)/,fiche:"Disposé à travailler selon un horaire flexible (soirées / week-ends)"},
+  {s:"Ouverture / Fermeture",p:1,re:/(ouverture|fermeture)/,fiche:"Ouvrir et fermer le club aux heures prévues"},
+  {s:"Gestion des plaintes",p:1,re:/(reclamation|litige|plainte|conflit|mediation|incivilit)/,fiche:"Signaler les plaintes et problèmes, interpeller poliment"},
+  {s:"Administratif / Réception",p:1,re:/(administratif|standard|telephon|caisse|encaissement|caissier|saisie)/,fiche:"Tâches administratives et activités à la réception"},
+  {s:"Communication / Relationnel",p:1,re:/(communication|relationnel|sens du contact|aisance|bilingue|anglais)/,fiche:"Bonnes aptitudes communicationnelles et relationnelles"},
+  {s:"Intérêt pour le sport",p:1,re:/(sport|fitness|musculation|salle de sport|running|crossfit|football|basket|natation|boxe)/,fiche:"S'intéresse au sport, de préférence au fitness"},
+  {s:"Travail en équipe",p:1,re:/(equipe|collabor)/,fiche:"Contribue à la bonne ambiance de l'équipe"},
+  {s:"Fiabilité / Ponctualité",p:1,re:/(ponctu|rigueur|rigoureu|assidu|fiable|fiabilite|serieu|honnet|confiance|sens des responsabilites)/,fiche:"Personne de confiance, honnête et intègre, grand sens des responsabilités"},
+  {s:"Initiative / Polyvalence",p:1,re:/(autonom|initiative|polyval|adaptab|dynamique|energi|motiv)/,fiche:"Flexibilité, initiative et énergie positive"}
+];
+// Anciens libellés de compétences (CV déjà enregistrés) → nouveaux critères
+const CV_ALIAS={"Encaissement":"Administratif / Réception","Sport / Fitness":"Intérêt pour le sport","Communication":"Communication / Relationnel","Ponctualité":"Fiabilité / Ponctualité","Autonomie":"Initiative / Polyvalence","Polyvalence":"Initiative / Polyvalence"};
+window.CV_FICHE_AGENT=CV_FICHE_AGENT;window.CV_ALIAS=CV_ALIAS;
+const OT_CV_MOTS=CV_FICHE_AGENT.map(c=>[c.s,c.re]);
 // Profil recherché : peu d'expérience, pas de profil RH / coach / manager (qui viseraient un autre poste et partiraient vite).
 // Seuls des critères professionnels sont lus (jamais l'âge ni la date de naissance).
 const OT_CV_PROFIL={

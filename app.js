@@ -1100,7 +1100,7 @@ function renderContent(){
   // ═══ CV MANAGEMENT ═══
   else if(activeTab==="cv"){
     if(!DATA.cvs)DATA.cvs=[];
-    const requiredSkills=["Accueil clientèle","Vente / Objectifs","Ménage / Entretien","Ouverture / Fermeture","Ponctualité","Travail en équipe"];
+    const requiredSkills=CV_FICHE_AGENT.map(c=>c.s);
     const cvTous=[...DATA.cvs].map(cv=>{
       const match=matchCVScore(cv.skills||[],requiredSkills);
       return {...cv,matchScore:match.score,matchData:match,cat:cvCategorie(cv)};
@@ -1135,7 +1135,8 @@ function renderContent(){
           <strong>En tête de liste :</strong> peu d'expérience (${CV_MAX_ANNEES_CIBLE} ans ou moins), sans parcours RH, coach / diplôme sportif (BPJEPS, STAPS) ni poste de manager : des personnes qui cherchent un emploi d'agent et qui ont de bonnes chances de rester.<br>
           <strong>En bas de liste :</strong> profils surqualifiés pour le poste (RH, coach, manager, ${CV_MIN_ANNEES_SURQUALIF} ans d'expérience ou plus), qui risquent de partir dès qu'un poste correspondant se présente.<br>
           <span style="color:#6B7280">Aide au tri uniquement : relis toujours le CV, corrige le profil avec ✎ si l'analyse se trompe, et ne te base jamais sur l'âge.</span>
-          <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:8px">${requiredSkills.map(s=>`<span class="cv-skill match">${s}</span>`).join("")}</div>
+          <div style="margin-top:8px"><strong>Compétences de la fiche de poste Agent d'accueil</strong> (★ = tâche principale, compte double) :</div>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:6px">${CV_FICHE_AGENT.map(c=>`<span class="cv-skill match" title="${c.fiche}">${c.p>1?'★ ':''}${c.s}</span>`).join("")}</div>
         </div>
       </div>
 
@@ -1144,7 +1145,7 @@ function renderContent(){
       </div>
 
       <div class="panel">
-        <div class="panel-header"><span class="panel-title">Candidatures triées par profil puis compatibilité (${cvSorted.length})</span></div>
+        <div class="panel-header"><span class="panel-title">Candidatures triées par profil puis compatibilité avec la fiche de poste (${cvSorted.length})</span></div>
         ${cvSorted.length===0?'<div class="empty-state"><div class="empty-state-icon">📄</div><div>Aucun CV enregistré</div></div>':
         cvSorted.map(cv=>{
           const matchClass=cv.matchScore>=70?'top-match':cv.matchScore>=40?'good-match':'low-match';
@@ -2122,14 +2123,17 @@ window.markFollowupDone=function(id){
 // ══════════════════════════════════════════
 // CV MANAGEMENT - Recrutement
 // ══════════════════════════════════════════
-const DEFAULT_SKILLS=["Accueil clientèle","Vente / Objectifs","Ménage / Entretien","Ouverture / Fermeture","Encaissement","Gestion des plaintes","Sport / Fitness","Communication","Ponctualité","Travail en équipe","Autonomie","Polyvalence"];
+const DEFAULT_SKILLS=CV_FICHE_AGENT.map(c=>c.s);
 
 function matchCVScore(cvSkills,requiredSkills){
   if(!requiredSkills||requiredSkills.length===0)return{score:0,matched:[],missing:[],extra:[]};
-  const matched=cvSkills.filter(s=>requiredSkills.includes(s));
+  cvSkills=[...new Set(cvSkills.map(s=>CV_ALIAS[s]||s))];
+  const poids=s=>(CV_FICHE_AGENT.find(c=>c.s===s)||{p:1}).p;
+  const matched=requiredSkills.filter(s=>cvSkills.includes(s));
   const missing=requiredSkills.filter(s=>!cvSkills.includes(s));
   const extra=cvSkills.filter(s=>!requiredSkills.includes(s));
-  const score=Math.round(matched.length/requiredSkills.length*100);
+  const total=requiredSkills.reduce((t,s)=>t+poids(s),0);
+  const score=Math.round(matched.reduce((t,s)=>t+poids(s),0)/total*100);
   return{score,matched,missing,extra};
 }
 
