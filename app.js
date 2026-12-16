@@ -1101,10 +1101,13 @@ function renderContent(){
   else if(activeTab==="cv"){
     if(!DATA.cvs)DATA.cvs=[];
     const requiredSkills=["Accueil clientèle","Vente / Objectifs","Ménage / Entretien","Ouverture / Fermeture","Ponctualité","Travail en équipe"];
-    const cvSorted=[...DATA.cvs].map(cv=>{
+    const cvTous=[...DATA.cvs].map(cv=>{
       const match=matchCVScore(cv.skills||[],requiredSkills);
-      return {...cv,matchScore:match.score,matchData:match};
-    }).sort((a,b)=>b.matchScore-a.matchScore);
+      return {...cv,matchScore:match.score,matchData:match,cat:cvCategorie(cv)};
+    }).sort((a,b)=>CV_CAT[a.cat].ordre-CV_CAT[b.cat].ordre||b.matchScore-a.matchScore);
+    const filtreP=window.cvFiltreProfil||"tous";
+    const cvSorted=filtreP==="tous"?cvTous:cvTous.filter(c=>c.cat===filtreP);
+    const nbCat=k=>cvTous.filter(c=>c.cat===k).length;
     const statusFilter=['nouveau','entretien','retenu','refusé','en attente'];
     const statusLabels={nouveau:'📄 Nouveau',entretien:'📞 Entretien',retenu:'✅ Retenu','refusé':'❌ Refusé','en attente':'⏳ En attente'};
     const statusColors={nouveau:'#3B82F6',entretien:'#F59E0B',retenu:'#16A34A','refusé':'#DC2626','en attente':'#8B5CF6'};
@@ -1123,17 +1126,25 @@ function renderContent(){
         <div class="stat-card"><div class="stat-label">Nouveaux</div><div class="stat-value" style="color:#16A34A">${DATA.cvs.filter(c=>c.status==='nouveau').length}</div></div>
         <div class="stat-card"><div class="stat-label">En entretien</div><div class="stat-value" style="color:#F59E0B">${DATA.cvs.filter(c=>c.status==='entretien').length}</div></div>
         <div class="stat-card"><div class="stat-label">Retenus</div><div class="stat-value" style="color:#16A34A">${DATA.cvs.filter(c=>c.status==='retenu').length}</div></div>
+        <div class="stat-card"><div class="stat-label">🎯 Profils ciblés</div><div class="stat-value" style="color:#0D9488">${nbCat('cible')}</div></div>
       </div>
 
       <div class="panel" style="margin-bottom:14px;border-left:3px solid #0D9488">
-        <div class="panel-header"><span class="panel-title">🎯 Compétences recherchées (tri automatique)</span></div>
-        <div style="padding:10px 20px;display:flex;gap:4px;flex-wrap:wrap">
-          ${requiredSkills.map(s=>`<span class="cv-skill match">${s}</span>`).join("")}
+        <div class="panel-header"><span class="panel-title">🎯 Profil recherché (tri automatique)</span></div>
+        <div style="padding:10px 20px;font-size:12px;color:#4B5563;line-height:1.6">
+          <strong>En tête de liste :</strong> peu d'expérience (${CV_MAX_ANNEES_CIBLE} ans ou moins), sans parcours RH, coach / diplôme sportif (BPJEPS, STAPS) ni poste de manager : des personnes qui cherchent un emploi d'agent et qui ont de bonnes chances de rester.<br>
+          <strong>En bas de liste :</strong> profils surqualifiés pour le poste (RH, coach, manager, ${CV_MIN_ANNEES_SURQUALIF} ans d'expérience ou plus), qui risquent de partir dès qu'un poste correspondant se présente.<br>
+          <span style="color:#6B7280">Aide au tri uniquement : relis toujours le CV, corrige le profil avec ✎ si l'analyse se trompe, et ne te base jamais sur l'âge.</span>
+          <div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:8px">${requiredSkills.map(s=>`<span class="cv-skill match">${s}</span>`).join("")}</div>
         </div>
       </div>
 
+      <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
+        ${[["tous","Tous ("+cvTous.length+")"],...Object.entries(CV_CAT).map(([k,v])=>[k,v.label+" ("+nbCat(k)+")"])].map(([k,l])=>`<button class="alert-chip ${filtreP===k?'active':''}" onclick="window.cvFiltreProfil='${k}';render()">${l}</button>`).join("")}
+      </div>
+
       <div class="panel">
-        <div class="panel-header"><span class="panel-title">Candidatures triées par compatibilité (${cvSorted.length})</span></div>
+        <div class="panel-header"><span class="panel-title">Candidatures triées par profil puis compatibilité (${cvSorted.length})</span></div>
         ${cvSorted.length===0?'<div class="empty-state"><div class="empty-state-icon">📄</div><div>Aucun CV enregistré</div></div>':
         cvSorted.map(cv=>{
           const matchClass=cv.matchScore>=70?'top-match':cv.matchScore>=40?'good-match':'low-match';
@@ -1146,6 +1157,7 @@ function renderContent(){
                 <div class="cv-info"><span>📞 ${cv.phone||'—'}</span><span>✉ ${cv.email||'—'}</span><span>📍 ${cv.club}</span><span>📋 ${cv.contrat}</span><span>📅 ${cv.dispo||'—'}</span></div>
               </div>
               <div style="text-align:right">
+                <div class="cv-match" style="background:${CV_CAT[cv.cat].bg};color:${CV_CAT[cv.cat].color};margin-bottom:4px">${CV_CAT[cv.cat].label}</div>
                 <div class="cv-match ${matchBadge}">${cv.matchScore}% compatible</div>
                 <div style="margin-top:4px;cursor:pointer;font-size:16px;color:#F59E0B" title="Noter">${[1,2,3,4,5].map(s=>`<span onclick="rateCVStar(${cv.id},${s})" style="cursor:pointer">${s<=(cv.rating||0)?'★':'☆'}</span>`).join("")}</div>
               </div>
@@ -1155,6 +1167,7 @@ function renderContent(){
               ${(cv.matchData?.missing||[]).map(s=>`<span class="cv-skill missing">✗ ${s}</span>`).join("")}
               ${(cv.matchData?.extra||[]).map(s=>`<span class="cv-skill extra">+ ${s}</span>`).join("")}
             </div>
+            <div class="cv-skills">${cvProfilTags(cv)}<button class="btn-secondary" style="font-size:11px;padding:2px 8px" onclick="editCVProfil(${cv.id})">✎ Profil</button></div>
             ${cv.note?`<div class="cv-note">💬 ${cv.note}</div>`:''}
             <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap;align-items:center">
               <span style="font-size:11px;color:#9CA3AF;margin-right:4px">Statut:</span>
@@ -2120,6 +2133,60 @@ function matchCVScore(cvSkills,requiredSkills){
   return{score,matched,missing,extra};
 }
 
+// Profil ciblé : peu d'expérience, pas de parcours RH / coach / manager (critères professionnels uniquement, jamais l'âge)
+const CV_MAX_ANNEES_CIBLE=3, CV_MIN_ANNEES_SURQUALIF=8;
+const CV_CAT={
+  cible:{label:"🎯 Profil ciblé",ordre:0,color:"#0F766E",bg:"#CCFBF1"},
+  verifier:{label:"🔍 À vérifier",ordre:1,color:"#1E40AF",bg:"#DBEAFE"},
+  intermediaire:{label:"➖ Expérimenté",ordre:2,color:"#92400E",bg:"#FEF3C7"},
+  surqualifie:{label:"⚠ Surqualifié",ordre:3,color:"#991B1B",bg:"#FEE2E2"}
+};
+function cvCategorie(cv){
+  const p=cv.profil||{};
+  if(p.force&&CV_CAT[p.force])return p.force;
+  if(p.rh||p.coach||p.manager||(p.annees!=null&&p.annees>=CV_MIN_ANNEES_SURQUALIF))return "surqualifie";
+  if(!p.analyse||p.annees==null)return "verifier";
+  return p.annees<=CV_MAX_ANNEES_CIBLE?"cible":"intermediaire";
+}
+function cvProfilTags(cv){
+  const p=cv.profil||{},t=[];
+  if(p.annees!=null)t.push(`<span class="cv-skill ${p.annees<=CV_MAX_ANNEES_CIBLE?'match':p.annees>=CV_MIN_ANNEES_SURQUALIF?'missing':'partial'}">≈ ${p.annees} an${p.annees>1?'s':''} d'expérience</span>`);
+  else t.push(`<span class="cv-skill partial">Expérience non détectée</span>`);
+  if(p.rh)t.push(`<span class="cv-skill missing">Parcours RH</span>`);
+  if(p.coach)t.push(`<span class="cv-skill missing">Coach / diplôme sportif</span>`);
+  if(p.manager)t.push(`<span class="cv-skill missing">Poste de manager</span>`);
+  if(p.recherche)t.push(`<span class="cv-skill match">En recherche d'emploi</span>`);
+  if(p.force)t.push(`<span class="cv-skill extra">Classé à la main</span>`);
+  return t.join("");
+}
+function cvProfilChamps(p){
+  p=p||{};
+  return `<div class="form-group"><label class="form-label">Profil (tri : peu d'expérience, pas RH / coach / manager)</label>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:12px">
+      <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="fCVp_rh" ${p.rh?'checked':''}> Expérience RH</label>
+      <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="fCVp_coach" ${p.coach?'checked':''}> Coach / BPJEPS / STAPS</label>
+      <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="fCVp_manager" ${p.manager?'checked':''}> Poste de manager</label>
+      <label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="fCVp_recherche" ${p.recherche?'checked':''}> En recherche d'emploi</label>
+    </div>
+    <div style="display:flex;gap:10px;margin-top:8px">
+      <div style="flex:1"><label class="form-label">Années d'expérience pro</label><input class="form-input" type="number" min="0" max="45" id="fCVp_annees" value="${p.annees??''}" placeholder="Ex : 1"></div>
+      <div style="flex:1"><label class="form-label">Classement</label><select class="form-select" id="fCVp_force"><option value="">Automatique</option>${Object.entries(CV_CAT).map(([k,v])=>`<option value="${k}" ${p.force===k?'selected':''}>${v.label}</option>`).join("")}</select></div>
+    </div></div>`;
+}
+function cvProfilLire(){
+  const v=document.getElementById("fCVp_annees").value.trim();
+  return {analyse:true,rh:document.getElementById("fCVp_rh").checked,coach:document.getElementById("fCVp_coach").checked,manager:document.getElementById("fCVp_manager").checked,recherche:document.getElementById("fCVp_recherche").checked,annees:v===""?null:Math.max(0,Math.round(+v)),force:document.getElementById("fCVp_force").value||null};
+}
+window.editCVProfil=function(id){
+  const cv=(DATA.cvs||[]).find(x=>x.id===id);if(!cv)return;
+  showModal(`<div class="form-title">✎ Profil de ${cv.name}</div>${cvProfilChamps(cv.profil)}
+    <div class="form-actions"><button class="form-cancel" onclick="closeModal()">Annuler</button><button class="form-submit" onclick="saveCVProfil(${id})">Enregistrer</button></div>`);
+};
+window.saveCVProfil=function(id){
+  const cv=(DATA.cvs||[]).find(x=>x.id===id);if(!cv)return;
+  cv.profil=cvProfilLire();logChange("Profil CV modifié : "+cv.name);saveData();closeModal();render();
+};
+
 window.addCVForm=function(){
   const skillChecks=DEFAULT_SKILLS.map(s=>`<label style="display:flex;align-items:center;gap:6px;font-size:12px;padding:4px 0;cursor:pointer"><input type="checkbox" class="cv-skill-check" value="${s}"> ${s}</label>`).join("");
   showModal(`<div class="form-title">📄 Nouveau CV / Candidature</div>
@@ -2130,6 +2197,7 @@ window.addCVForm=function(){
     <div class="form-group"><label class="form-label">Disponibilité</label><input class="form-input" id="fCV_dispo" placeholder="Ex: Immédiate, Septembre 2026..."></div>
     <div class="form-group"><label class="form-label">Compétences du candidat</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:2px;max-height:200px;overflow-y:auto;padding:8px;background:#F9FAFB;border-radius:8px;border:1px solid #E5E7EB">${skillChecks}</div>
     <div style="margin-top:6px"><input class="form-input" id="fCV_extraSkill" placeholder="Autre compétence..." style="display:inline;width:70%"> <button class="btn-secondary" onclick="addExtraCVSkill()" style="font-size:11px">+ Ajouter</button></div></div>
+    ${cvProfilChamps()}
     <div class="form-group"><label class="form-label">Note / Impression</label><textarea class="form-textarea" id="fCV_note" placeholder="Première impression, source du CV, commentaires..."></textarea></div>
     <div class="form-actions"><button class="form-cancel" onclick="closeModal()">Annuler</button><button class="form-submit" onclick="saveCV()">Enregistrer le CV</button></div>`);
 };
@@ -2159,6 +2227,7 @@ window.saveCV=function(){
     contrat:document.getElementById("fCV_contrat").value,
     dispo:document.getElementById("fCV_dispo").value,
     skills,
+    profil:cvProfilLire(),
     note:document.getElementById("fCV_note").value,
     status:"nouveau",
     dateRecu:new Date().toISOString().split("T")[0],
