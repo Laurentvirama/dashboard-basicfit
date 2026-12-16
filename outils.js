@@ -937,6 +937,31 @@ function otProfilCV(texte){
   return {analyse:true,rh:OT_CV_PROFIL.rh.test(tn),coach:OT_CV_PROFIL.coach.test(tn),manager:OT_CV_PROFIL.manager.test(tn),recherche:OT_CV_PROFIL.recherche.test(tn),annees:otAnneesExperience(texte)};
 }
 window.otProfilCV=otProfilCV;
+// Localisation du candidat (code postal + ville lus sur le CV) → coordonnées via la Base Adresse Nationale (IGN / data.gouv)
+function otAdresseCV(texte){
+  const t=String(texte||"").slice(0,3000);
+  const m=t.match(/\b((?:0[1-9]|[1-8]\d|9[0-5])\d{3})[ ,]+([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ' \-]{1,40})/);
+  if(m)return (m[1]+" "+m[2].split(/\s{2,}|\n/)[0]).trim();
+  const m2=t.match(/([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ'\-]{1,30}(?: [A-Za-zÀ-ÿ'\-]{2,30}){0,2})[ ,]+((?:0[1-9]|[1-8]\d|9[0-5])\d{3})\b/);
+  if(m2)return m2[2]+" "+m2[1];
+  const m3=t.match(/\b(7[5-7]\d{3}|9[1-5]\d{3}|60\d{3}|02\d{3}|51\d{3})\b/);
+  return m3?m3[1]:"";
+}
+async function otGeocode(q){
+  q=String(q||"").trim();if(!q)return null;
+  const urls=["https://data.geopf.fr/geocodage/search?limit=1&q=","https://api-adresse.data.gouv.fr/search/?limit=1&q="];
+  for(const u of urls){
+    try{
+      const r=await fetch(u+encodeURIComponent(q));if(!r.ok)continue;
+      const f=((await r.json()).features||[])[0];if(!f)continue;
+      const [lng,lat]=f.geometry.coordinates;const pr=f.properties||{};
+      return {lat,lng,ville:pr.city||"",cp:pr.postcode||"",saisie:q};
+    }catch(e){}
+  }
+  return null;
+}
+window.otGeocode=otGeocode;
+window.otAdresseCV=otAdresseCV;
 async function otTexteFichier(f){
   if(/\.pdf$/i.test(f.name)){
     const ok=await otLoadScript("https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js",()=>!!window.pdfjsLib);if(!ok)return "";
@@ -967,7 +992,7 @@ window.otImportCVs=function(){
       const tn=otNorm(texte);
       const skills=OT_CV_MOTS.filter(([,re])=>re.test(tn)).map(([s])=>s);
       const club=otFindClub(texte.slice(0,2000));
-      DATA.cvs.push({id:Date.now()+n,name:nom,phone:tel,email,club:club||"Tous",contrat:"Temps plein 35h",dispo:"",skills,profil:otProfilCV(texte),note:"Importé depuis « "+f.name+" »"+(texte?"":" (texte non lisible : compléter à la main)"),status:"nouveau",dateRecu:otToday(),rating:0,fichier:f.name});
+      DATA.cvs.push({id:Date.now()+n,name:nom,phone:tel,email,club:club||"Tous",contrat:"Temps plein 35h",dispo:"",skills,profil:otProfilCV(texte),geo:await otGeocode(otAdresseCV(texte)),note:"Importé depuis « "+f.name+" »"+(texte?"":" (texte non lisible : compléter à la main)"),status:"nouveau",dateRecu:otToday(),rating:0,fichier:f.name});
       n++;
     }
     if(n)addNotification("📄 "+n+" CV importé(s)","À trier dans Recrutement / CV","info");

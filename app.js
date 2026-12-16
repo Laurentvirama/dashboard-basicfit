@@ -1103,8 +1103,11 @@ function renderContent(){
     const requiredSkills=CV_FICHE_AGENT.map(c=>c.s);
     const cvTous=[...DATA.cvs].map(cv=>{
       const match=matchCVScore(cv.skills||[],requiredSkills);
-      return {...cv,matchScore:match.score,matchData:match,cat:cvCategorie(cv)};
-    }).sort((a,b)=>b.matchScore-a.matchScore||CV_CAT[a.cat].ordre-CV_CAT[b.cat].ordre);
+      const loc=cvDistance(cv);
+      const prox=cvProximite(loc.km);
+      return {...cv,matchScore:match.score,matchData:match,cat:cvCategorie(cv),loc,prox,global:Math.round((match.score+prox)/2)};
+    }).sort((a,b)=>b.global-a.global||b.matchScore-a.matchScore||CV_CAT[a.cat].ordre-CV_CAT[b.cat].ordre);
+    const clubCible=window.cvClubCible||"auto";
     const filtreP=window.cvFiltreProfil||"tous";
     const cvSorted=filtreP==="tous"?cvTous:cvTous.filter(c=>c.cat===filtreP);
     const nbCat=k=>cvTous.filter(c=>c.cat===k).length;
@@ -1132,7 +1135,7 @@ function renderContent(){
       <div class="panel" style="margin-bottom:14px;border-left:3px solid #0D9488">
         <div class="panel-header"><span class="panel-title">🎯 Profil recherché (tri automatique)</span></div>
         <div style="padding:10px 20px;font-size:12px;color:#4B5563;line-height:1.6">
-          <strong>Ordre de la liste :</strong> du CV le plus compatible avec la fiche de poste au moins compatible ; à score égal, le profil ciblé passe devant.<br><strong>🎯 Profil ciblé :</strong> peu d'expérience (${CV_MAX_ANNEES_CIBLE} ans ou moins), sans parcours RH, coach / diplôme sportif (BPJEPS, STAPS) ni poste de manager : des personnes qui cherchent un emploi d'agent et qui ont de bonnes chances de rester.<br>
+          <strong>Ordre de la liste :</strong> score global = moitié compatibilité avec la fiche de poste, moitié proximité du club à pourvoir (100 % sur place, 0 % à ${CV_KM_MAX} km ou plus ; localisation inconnue = comptée à 20 km). Le plus compatible et le plus proche en tête, le moins compatible en dernier ; à score égal, le profil ciblé passe devant.<br><strong>🎯 Profil ciblé :</strong> peu d'expérience (${CV_MAX_ANNEES_CIBLE} ans ou moins), sans parcours RH, coach / diplôme sportif (BPJEPS, STAPS) ni poste de manager : des personnes qui cherchent un emploi d'agent et qui ont de bonnes chances de rester.<br>
           <strong>⚠ Surqualifié :</strong> profils surqualifiés pour le poste (RH, coach, manager, ${CV_MIN_ANNEES_SURQUALIF} ans d'expérience ou plus), qui risquent de partir dès qu'un poste correspondant se présente.<br>
           <span style="color:#6B7280">Aide au tri uniquement : relis toujours le CV, corrige le profil avec ✎ si l'analyse se trompe, et ne te base jamais sur l'âge.</span>
           <div style="margin-top:8px"><strong>Compétences de la fiche de poste Agent d'accueil</strong> (★ = tâche principale, compte double) :</div>
@@ -1140,12 +1143,19 @@ function renderContent(){
         </div>
       </div>
 
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px;font-size:13px">
+        <span>📍 Club à pourvoir :</span>
+        <select class="form-select" style="width:auto;padding:4px 8px" onchange="window.cvClubCible=this.value;render()">
+          <option value="auto" ${clubCible==='auto'?'selected':''}>Club souhaité de chaque CV (sinon le plus proche)</option>
+          ${(DATA.clubs||[]).map(c=>`<option value="${c.name}" ${clubCible===c.name?'selected':''}>KP ${(c.code||'').replace(/\D/g,'')} – ${c.name}</option>`).join("")}
+        </select>
+      </div>
       <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px">
         ${[["tous","Tous ("+cvTous.length+")"],...Object.entries(CV_CAT).map(([k,v])=>[k,v.label+" ("+nbCat(k)+")"])].map(([k,l])=>`<button class="alert-chip ${filtreP===k?'active':''}" onclick="window.cvFiltreProfil='${k}';render()">${l}</button>`).join("")}
       </div>
 
       <div class="panel">
-        <div class="panel-header"><span class="panel-title">Candidatures triées de la plus compatible à la moins compatible avec la fiche de poste (${cvSorted.length})</span></div>
+        <div class="panel-header"><span class="panel-title">Candidatures triées par score global (compatibilité + proximité) (${cvSorted.length})</span></div>
         ${cvSorted.length===0?'<div class="empty-state"><div class="empty-state-icon">📄</div><div>Aucun CV enregistré</div></div>':
         cvSorted.map(cv=>{
           const matchClass=cv.matchScore>=70?'top-match':cv.matchScore>=40?'good-match':'low-match';
@@ -1159,6 +1169,7 @@ function renderContent(){
               </div>
               <div style="text-align:right">
                 <div class="cv-match" style="background:${CV_CAT[cv.cat].bg};color:${CV_CAT[cv.cat].color};margin-bottom:4px">${CV_CAT[cv.cat].label}</div>
+                <div class="cv-match" style="background:#111827;color:#fff;margin-bottom:4px">Score global ${cv.global}%</div>
                 <div class="cv-match ${matchBadge}">${cv.matchScore}% compatible</div>
                 <div style="margin-top:4px;cursor:pointer;font-size:16px;color:#F59E0B" title="Noter">${[1,2,3,4,5].map(s=>`<span onclick="rateCVStar(${cv.id},${s})" style="cursor:pointer">${s<=(cv.rating||0)?'★':'☆'}</span>`).join("")}</div>
               </div>
@@ -1168,6 +1179,7 @@ function renderContent(){
               ${(cv.matchData?.missing||[]).map(s=>`<span class="cv-skill missing">✗ ${s}</span>`).join("")}
               ${(cv.matchData?.extra||[]).map(s=>`<span class="cv-skill extra">+ ${s}</span>`).join("")}
             </div>
+            <div style="font-size:12px;margin-top:6px;color:${cv.loc.km==null?'#9CA3AF':cv.loc.km<=10?'#0F766E':cv.loc.km<=25?'#92400E':'#991B1B'}">📍 ${cv.geo?`${cv.geo.ville||cv.geo.saisie}${cv.geo.cp?' ('+cv.geo.cp+')':''}`:'Localisation inconnue (ajoute la ville avec ✎ Profil)'}${cv.loc.km!=null?` · <strong>${cv.loc.km} km</strong> de ${cv.loc.club} (à vol d'oiseau)`:''}</div>
             <div class="cv-skills">${cvProfilTags(cv)}<button class="btn-secondary" style="font-size:11px;padding:2px 8px" onclick="editCVProfil(${cv.id})">✎ Profil</button></div>
             ${cv.note?`<div class="cv-note">💬 ${cv.note}</div>`:''}
             <div style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap;align-items:center">
@@ -2145,6 +2157,18 @@ const CV_CAT={
   intermediaire:{label:"➖ Expérimenté",ordre:2,color:"#92400E",bg:"#FEF3C7"},
   surqualifie:{label:"⚠ Surqualifié",ordre:3,color:"#991B1B",bg:"#FEE2E2"}
 };
+const CV_KM_MAX=40;
+function cvDistance(cv){
+  const clubs=(DATA.clubs||[]).filter(c=>c.lat&&c.lng);
+  const sel=window.cvClubCible||"auto";
+  let club=sel!=="auto"?clubs.find(c=>c.name===sel):(cv.club&&cv.club!=="Tous"?clubs.find(c=>c.name===cv.club):null);
+  const g=cv.geo;
+  if(!g||g.lat==null)return {km:null,club:club?club.name:""};
+  if(!club){let best=null;clubs.forEach(c=>{const d=otDist(g,c);if(!best||d<best.d)best={c,d}});club=best&&best.c}
+  if(!club)return {km:null,club:""};
+  return {km:Math.round(otDist(g,club)),club:club.name};
+}
+function cvProximite(km){return Math.max(0,Math.round(100-(km==null?20:km)*100/CV_KM_MAX))}
 function cvCategorie(cv){
   const p=cv.profil||{};
   if(p.force&&CV_CAT[p.force])return p.force;
@@ -2183,13 +2207,26 @@ function cvProfilLire(){
 }
 window.editCVProfil=function(id){
   const cv=(DATA.cvs||[]).find(x=>x.id===id);if(!cv)return;
-  showModal(`<div class="form-title">✎ Profil de ${cv.name}</div>${cvProfilChamps(cv.profil)}
+  showModal(`<div class="form-title">✎ Profil de ${cv.name}</div>
+    <div class="form-group"><label class="form-label">📍 Ville ou code postal du candidat</label><input class="form-input" id="fCVp_ville" value="${cv.geo?(cv.geo.saisie||((cv.geo.cp||'')+' '+(cv.geo.ville||'')).trim()):''}" placeholder="Ex : 77400 Lagny-sur-Marne"></div>
+    ${cvProfilChamps(cv.profil)}
     <div class="form-actions"><button class="form-cancel" onclick="closeModal()">Annuler</button><button class="form-submit" onclick="saveCVProfil(${id})">Enregistrer</button></div>`);
 };
 window.saveCVProfil=function(id){
   const cv=(DATA.cvs||[]).find(x=>x.id===id);if(!cv)return;
-  cv.profil=cvProfilLire();logChange("Profil CV modifié : "+cv.name);saveData();closeModal();render();
+  cv.profil=cvProfilLire();
+  const ville=document.getElementById("fCVp_ville").value.trim();
+  const avant=cv.geo?(cv.geo.saisie||""):"";
+  logChange("Profil CV modifié : "+cv.name);saveData();closeModal();render();
+  if(ville!==avant)cvLocaliser(cv,ville);
 };
+function cvLocaliser(cv,ville){
+  if(!ville){cv.geo=null;saveData();render();return}
+  otGeocode(ville).then(g=>{
+    if(!g){showToast("⚠ Ville introuvable : "+ville);return}
+    cv.geo=g;saveData();render();showToast("📍 "+cv.name+" localisé(e) : "+(g.ville||ville));
+  });
+}
 
 window.addCVForm=function(){
   const skillChecks=DEFAULT_SKILLS.map(s=>`<label style="display:flex;align-items:center;gap:6px;font-size:12px;padding:4px 0;cursor:pointer"><input type="checkbox" class="cv-skill-check" value="${s}"> ${s}</label>`).join("");
@@ -2201,6 +2238,7 @@ window.addCVForm=function(){
     <div class="form-group"><label class="form-label">Disponibilité</label><input class="form-input" id="fCV_dispo" placeholder="Ex: Immédiate, Septembre 2026..."></div>
     <div class="form-group"><label class="form-label">Compétences du candidat</label><div style="display:grid;grid-template-columns:1fr 1fr;gap:2px;max-height:200px;overflow-y:auto;padding:8px;background:#F9FAFB;border-radius:8px;border:1px solid #E5E7EB">${skillChecks}</div>
     <div style="margin-top:6px"><input class="form-input" id="fCV_extraSkill" placeholder="Autre compétence..." style="display:inline;width:70%"> <button class="btn-secondary" onclick="addExtraCVSkill()" style="font-size:11px">+ Ajouter</button></div></div>
+    <div class="form-group"><label class="form-label">📍 Ville ou code postal du candidat</label><input class="form-input" id="fCV_ville" placeholder="Ex : 77400 Lagny-sur-Marne"></div>
     ${cvProfilChamps()}
     <div class="form-group"><label class="form-label">Note / Impression</label><textarea class="form-textarea" id="fCV_note" placeholder="Première impression, source du CV, commentaires..."></textarea></div>
     <div class="form-actions"><button class="form-cancel" onclick="closeModal()">Annuler</button><button class="form-submit" onclick="saveCV()">Enregistrer le CV</button></div>`);
@@ -2237,6 +2275,8 @@ window.saveCV=function(){
     dateRecu:new Date().toISOString().split("T")[0],
     rating:0
   });
+  const villeCV=document.getElementById("fCV_ville").value.trim();
+  if(villeCV)cvLocaliser(DATA.cvs[DATA.cvs.length-1],villeCV);
   logChange("CV ajouté : "+name);
   addNotification("📄 Nouveau CV",name+" — "+document.getElementById("fCV_club").value,"info");
   saveData();closeModal();render();
