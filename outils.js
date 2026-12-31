@@ -1182,7 +1182,7 @@ function otRenderMH(){
     ${avis.map(a=>{const tr=(rap.traites||[]).includes(a.i);return `<tr style="${tr?"opacity:.5":a.note<=2?"background:#FEF2F2":a.note===3?"background:#FFF7ED":""}"><td><strong>${a.note}/5</strong></td><td>${otEsc(otKP(a.club))}</td><td>${otEsc(OT_CAT_FR[a.cat]||a.cat)}</td><td>${otEsc(a.commentaire)}</td><td>${otFr(a.date)}</td><td style="white-space:nowrap">${a.note<=3?`<button class="btn-secondary" style="font-size:11px" onclick="otMHRappel('${cle}',${a.i})">📅 Rappel</button> `:""}<button class="btn-secondary" style="font-size:11px" onclick="otMHTraite('${cle}',${a.i})">${tr?"↺":"✓ Traité"}</button></td></tr>`}).join("")}
     </tbody></table></div></div>`;
   setTimeout(otMHCharts,0);
-  return entete+otRenderPlans()+classement+otRenderGraphiques()+table+liste;
+  return entete+(typeof moRender==="function"?moRender():"")+otRenderPlans()+classement+otRenderGraphiques()+table+liste;
 }
 // ═══════════════════════════════════════════════════════════════════════
 // Onglets, badges et alertes
