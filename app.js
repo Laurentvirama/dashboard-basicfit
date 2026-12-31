@@ -74,28 +74,82 @@ async function loadDataAsync(){
     const snap=await FS_DOC_REF.get();
     if(snap.exists){
       const remote=snap.data();
-      if(remote&&remote.payload)return JSON.parse(remote.payload);
+      if(remote&&remote.payload){sauvQuotidienne(remote.payload);const d=recevoirCloud(remote.payload);_dernierEnvoi=remote.payload;return d}
     }
   }catch(e){console.log("Firestore load error:",e)}
   return loadDataSync();
 }
 
-let _saveTimer;
+let _saveTimer=null;
 let _lastPayload="";
+let _base=(()=>{try{return localStorage.getItem(STORAGE_KEY)||""}catch(e){return ""}})(); // dernière version commune avec le cloud
+let _dernierEnvoi="";            // pour reconnaître le retour de nos propres écritures
+let _envois=Promise.resolve();   // un seul envoi à la fois
+let _enEnvoi=false,_recuPendantEnvoi=false;
 function saveData(){
   const payload=JSON.stringify(DATA);
   try{localStorage.setItem(STORAGE_KEY,payload)}catch(e){}
-  if(payload===_lastPayload){updateSaveIndicator("saved");return} // rien n'a changé : pas d'écriture cloud inutile
+  if(payload===_lastPayload&&!_saveTimer){updateSaveIndicator("saved");return} // rien n'a changé : pas d'écriture cloud inutile
   if(payload.length>900000)showToast("⚠ Données volumineuses ("+Math.round(payload.length/1024)+" Ko) — pense à purger les imports / historiques");
   updateSaveIndicator("saving");
   clearTimeout(_saveTimer);
-  _saveTimer=setTimeout(async()=>{
+  _saveTimer=setTimeout(()=>{_saveTimer=null;_envois=_envois.then(envoyerCloud)},500);
+}
+// Mes données + ce que l'autre appareil a changé depuis la dernière version commune
+function avecCloud(cloud,moi){
+  if(!cloud||cloud===_base)return moi;
+  return JSON.stringify(_base?fusion3(JSON.parse(_base),JSON.parse(cloud),JSON.parse(moi)):JSON.parse(cloud));
+}
+async function envoyerCloud(){
+  const moi=JSON.stringify(DATA);let p=moi;_enEnvoi=true;
+  const doc=()=>({payload:p,updatedAt:firebase.firestore.FieldValue.serverTimestamp()});
+  try{
     try{
-      const p=JSON.stringify(DATA);_lastPayload=p;
-      await FS_DOC_REF.set({payload:p,updatedAt:firebase.firestore.FieldValue.serverTimestamp()}).catch(e=>{if(String(e.code).includes("permission-denied"))showToast("🔒 Accès refusé par Firebase : ce compte n'est pas autorisé (voir règles Firestore)");throw e});
-      updateSaveIndicator("saved");
-    }catch(e){_lastPayload="";console.log("Firestore save error:",e);updateSaveIndicator("error")}
-  },500);
+      if(navigator.onLine===false)throw {code:"unavailable"};
+      await firestoreDB.runTransaction(async tx=>{
+        const s=await tx.get(FS_DOC_REF);
+        p=avecCloud(s.exists?s.data().payload:"",moi);_dernierEnvoi=p;tx.set(FS_DOC_REF,doc());
+      });
+    }catch(e){
+      if(!/unavailable|deadline-exceeded/.test(String(e.code)))throw e;
+      p=moi;_dernierEnvoi=p;_base=p;_lastPayload=p;updateSaveIndicator("offline"); // hors ligne : Firestore garde l'écriture et l'envoie au retour du réseau
+      FS_DOC_REF.set(doc()).then(()=>updateSaveIndicator("saved")).catch(e=>console.log("Firestore save error:",e));return;
+    }
+    _base=p;_lastPayload=p;
+    if(p!==moi){
+      DATA=fusion3(JSON.parse(moi),JSON.parse(p),DATA);hydrateData();
+      try{localStorage.setItem(STORAGE_KEY,JSON.stringify(DATA))}catch(e){}
+      render();showToast("🔄 Modifications de l'autre appareil ajoutées");
+    }
+    updateSaveIndicator(_saveTimer?"saving":"saved");
+  }catch(e){
+    _lastPayload="";console.log("Firestore save error:",e);updateSaveIndicator("error");
+    if(String(e.code).includes("permission-denied"))showToast("🔒 Accès refusé par Firebase : ce compte n'est pas autorisé (voir règles Firestore)");
+  }finally{
+    _enEnvoi=false;
+    if(_recuPendantEnvoi){_recuPendantEnvoi=false;FS_DOC_REF.get().then(s=>s.exists&&traiterCloud(s.data().payload)).catch(e=>console.log("Live sync error:",e))}
+  }
+}
+// Version reçue du cloud : on y garde mes modifications pas encore envoyées
+function recevoirCloud(payload){
+  const d=JSON.parse(_saveTimer?avecCloud(payload,JSON.stringify(DATA)):payload);
+  _base=payload;return d;
+}
+
+function traiterCloud(payload){
+  if(!payload||payload===_dernierEnvoi)return; // c'est notre propre écriture
+  if(_enEnvoi){_recuPendantEnvoi=true;return} // l'envoi en cours fusionne déjà ; on relit le cloud juste après
+  try{
+    _dernierEnvoi="";
+    if(payload===JSON.stringify(DATA)){_base=_lastPayload=payload;return} // rien de nouveau
+    DATA=recevoirCloud(payload);
+    hydrateData();
+    if(!_saveTimer)_lastPayload=JSON.stringify(DATA); // déjà dans le cloud : seule une vraie modification sera renvoyée
+    try{localStorage.setItem(STORAGE_KEY,JSON.stringify(DATA))}catch(e){}
+    render();
+    updateSaveIndicator(_saveTimer?"saving":"saved");
+    showToast("🔄 Mis à jour depuis un autre appareil");
+  }catch(e){console.log("Live sync parse error:",e)}
 }
 
 // Écoute en temps réel : si une modif arrive d'un autre appareil (PC ↔ iPhone), on met à jour l'affichage automatiquement
@@ -105,20 +159,7 @@ function startLiveSync(){
   FS_DOC_REF.onSnapshot(function(snap){
     if(!snap.exists)return;
     if(snap.metadata.hasPendingWrites)return; // ignore l'écho de notre propre écriture locale
-    const remote=snap.data();
-    if(!remote||!remote.payload)return;
-    try{
-      if(remote.payload===_lastPayload)return; // c'est notre propre écriture
-      const parsed=JSON.parse(remote.payload);
-      if(remote.payload===JSON.stringify(DATA))return; // rien de nouveau
-      DATA=parsed;
-      hydrateData();
-      _lastPayload=JSON.stringify(DATA); // déjà dans le cloud : seule une vraie modification sera renvoyée
-      try{localStorage.setItem(STORAGE_KEY,_lastPayload)}catch(e){}
-      render();
-      updateSaveIndicator("saved");
-      showToast("🔄 Mis à jour depuis un autre appareil");
-    }catch(e){console.log("Live sync parse error:",e)}
+    traiterCloud(snap.data().payload);
   },function(err){
     console.log("Live sync error:",err);
     updateSaveIndicator("error");
@@ -395,6 +436,7 @@ const TABS=[
   {id:"cv",label:"Recrutement / CV",icon:"📄"},
   {id:"avis",label:"Avis Google",icon:"⭐"},
   {id:"overview",label:"Clubs",icon:"◉"},
+  {id:"hebdo",label:"Point hebdo",icon:"📨"},
   {id:"team",label:"Équipe & Salles",icon:"◇"},
   {id:"arrets",label:"Maladie & AT",icon:"🏥"},
   {id:"absences",label:"Congés & Absences",icon:"🌴"},
@@ -415,16 +457,27 @@ const TABS=[
 // Ordre des onglets personnalisable (réorganisation par l'assistant Claude ou à la main)
 function orderedTabs(){
   const ord=Array.isArray(DATA.tabOrder)?DATA.tabOrder:[];
-  const pos=id=>{const i=ord.indexOf(id);return i<0?1000+TABS.findIndex(t=>t.id===id):i};
+  const defaut=TAB_GROUPES.flatMap(g=>g.ids);
+  const pos=id=>{const i=ord.indexOf(id),d=defaut.indexOf(id);return i>=0?i:d>=0?1000+d:2000+TABS.findIndex(t=>t.id===id)};
   return [...TABS].sort((a,b)=>pos(a.id)-pos(b.id));
 }
+const TAB_GROUPES=[
+  {label:"Aujourd'hui",icon:"🌅",ids:["today","dashboard","calendrier","reminders","heures","agendas","pilotage"]},
+  {label:"Équipe",icon:"👥",ids:["team","absences","arrets","smartsheet","integration","workday","anj","documents","cv"]},
+  {label:"Clubs",icon:"🏢",ids:["overview","hebdo","mh","avis","audit","visits","checklist","incidents","carte","contacts"]},
+  {label:"Tickets",icon:"🎫",ids:["moduleTickets","xurrent","followups","tickets"]},
+  {label:"Outils",icon:"⚙️",ids:[]}, // tout le reste
+];
+function tabGroupe(id){const i=TAB_GROUPES.findIndex(g=>g.ids.includes(id));return i<0?TAB_GROUPES.length-1:i}
+const _dernierOnglet={}; // dernier onglet ouvert dans chaque groupe
 function renderTabs(){
   const c=document.getElementById("tabsContainer");
   const activesCount=agentsEnArret().length;
   const urgentReminders=(DATA.reminders||[]).filter(r=>!r.done&&r.priority==="urgent").length;
   const pendingReminders=(DATA.reminders||[]).filter(r=>!r.done).length;
   const unreadNotifs=(DATA.notifications||[]).filter(n=>!n.read).length;
-  c.innerHTML=orderedTabs().map(t=>{
+  const actif=tabGroupe(activeTab),alertes={};_dernierOnglet[actif]=activeTab;
+  const onglets=orderedTabs().map(t=>{
     let badge='';
     if(t.id==="arrets"&&activesCount>0)badge=`<span class="tab-badge">${activesCount}</span>`;
     let absNow=0;try{absNow=absAgentsAujourdhui()}catch(e){}
@@ -443,9 +496,14 @@ function renderTabs(){
     if(t.id==="calendrier"&&todayAlerts>0)badge=`<span class="tab-badge" style="background:#9333EA">${todayAlerts}</span>`;
     if(t.id==="moduleTickets"&&activeTickets>0)badge=`<span class="tab-badge" style="background:#FE7F00">${activeTickets}</span>`;
     if(window.OUTILS_TABS&&OUTILS_TABS[t.id]&&typeof otBadge==="function")badge=otBadge(t.id);
+    if(badge)alertes[tabGroupe(t.id)]=true;
+    if(tabGroupe(t.id)!==actif)return "";
     return `<button class="tab ${activeTab===t.id?'active':''}" data-tab="${t.id}"><span style="font-size:12px">${t.icon}</span> ${t.label}${badge}</button>`;
   }).join("");
+  c.innerHTML=`<div class="tab-groupes">${TAB_GROUPES.map((g,i)=>`<button class="tab-groupe ${i===actif?'active':''}" data-g="${i}"><i>${g.icon}</i> ${g.label}${alertes[i]?'<span class="tab-point" title="À traiter"></span>':''}</button>`).join("")}</div><div class="tab-liste">${onglets}</div>`;
+  const li=c.querySelector(".tab-liste"),on=li.querySelector(".active");if(on)li.scrollLeft=on.offsetLeft-li.offsetLeft-(li.clientWidth-on.offsetWidth)/2; // onglet actif visible
   c.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{activeTab=b.dataset.tab;render()});
+  c.querySelectorAll(".tab-groupe").forEach(b=>b.onclick=()=>{const g=+b.dataset.g;activeTab=_dernierOnglet[g]||orderedTabs().find(t=>tabGroupe(t.id)===g).id;render()});
   // Update header notif badge
   const hb=document.getElementById("notifBadgeHeader");
   if(hb)hb.textContent=unreadNotifs>0?`(${unreadNotifs})`:"";
@@ -456,9 +514,10 @@ function renderTabs(){
 }
 function renderFilters(){
   const c=document.getElementById("filtersContainer");
-  if(activeTab==="config"||activeTab==="today"){c.innerHTML="";return}
+  if(activeTab==="config"||activeTab==="today"||activeTab==="hebdo"){c.innerHTML="";return}
   const all=[{n:"all",l:"Tous les clubs",code:""},...DATA.clubs.map(cl=>({n:cl.name,l:cl.name,code:cl.code}))];
   c.innerHTML=all.map(x=>`<button class="filter-btn ${selectedClub===x.n?'active':''}" data-c="${x.n}">${x.l}${x.code?`<span class="club-code">${x.code}</span>`:''}</button>`).join("");
+  const on=c.querySelector(".active");if(on)c.scrollLeft=on.offsetLeft-c.offsetLeft-(c.clientWidth-on.offsetWidth)/2;
   c.querySelectorAll(".filter-btn").forEach(b=>b.onclick=()=>{selectedClub=b.dataset.c;render()});
 }
 
@@ -1927,6 +1986,7 @@ if(!DATA.lastGoogleAutoRefresh)DATA.lastGoogleAutoRefresh="";
         <div style="display:flex;gap:8px;flex-wrap:wrap">
           <button class="btn-secondary" onclick="exportData()">💾 Sauvegarder les données (JSON)</button>
           <button class="btn-secondary" onclick="importData()">📂 Importer des données</button>
+          <button class="btn-secondary" onclick="sauvOuvrir()">🛟 Revenir à une sauvegarde</button>
           <button class="btn-danger" onclick="resetAllData()" style="padding:6px 14px">⚠ Réinitialiser tout</button>
         </div>
       </div>

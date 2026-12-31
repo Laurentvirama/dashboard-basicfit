@@ -97,6 +97,7 @@ function claudeContexte(){
   try{sec("Avis Google",(DATA.clubs||[]).filter(c=>c.googleRating).map(c=>kp(c.name)+" : "+c.googleRating+"★ ("+c.googleCount+" avis)"))}catch(e){}
   try{const neg=(DATA.avisGoogle||[]).filter(a=>a.note<=2).slice(-10);sec("Derniers avis négatifs",neg.map(a=>kp(a.club)+" · "+a.note+"★ · "+String(a.texte||"").slice(0,160)))}catch(e){}
   try{if(typeof ssResumeContexte==="function")sec("Smartsheet (détail via l'outil lire_smartsheet) — changements récents et signaux à vérifier",ssResumeContexte())}catch(e){}
+  try{sec("Point hebdo par club (Member Happiness, tickets, absences, actions et échéances)",(DATA.clubs||[]).map(hbClub).map(x=>x.kp+" · MH "+x.mh+" · tickets : "+x.tickets+" · "+x.absents+" · actions : "+(x.actions.slice(0,6).join(" ; ")||"aucune")))}catch(e){}
   const pend=(DATA.claudePending||[]);
   if(pend.length)sec("Actions proposées en attente de validation par Laurent",pend.map(p=>CLAUDE_LABELS[p.name]+" : "+claudeDecrire(p.name,p.input)));
   return claudeAnon(L.join("\n"));

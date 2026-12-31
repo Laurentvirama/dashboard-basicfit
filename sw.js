@@ -1,5 +1,5 @@
-const CACHE_NAME="bf-dashboard-v29";
-const CORE_ASSETS=["./index.html","./manifest.json","./style.css","./absences.js","./prestataires.js","./integration.js","./smartsheet.js","./outils.js","./motivation.js","./anj.js","./audit.js","./fiche_disciplinaire.pdf","./app.js","./claude-assistant.js","./icon-192.png","./icon-512.png"];
+const CACHE_NAME="bf-dashboard-v30";
+const CORE_ASSETS=["./index.html","./manifest.json","./style.css","./absences.js","./prestataires.js","./integration.js","./smartsheet.js","./outils.js","./motivation.js","./anj.js","./audit.js","./fiche_disciplinaire.pdf","./synchro.js","./hebdo.js","./app.js","./claude-assistant.js","./icon-192.png","./icon-512.png"];
 
 self.addEventListener("install",e=>{
   e.waitUntil(caches.open(CACHE_NAME).then(c=>c.addAll(CORE_ASSETS)));
