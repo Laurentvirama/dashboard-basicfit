@@ -65,7 +65,6 @@ const DEFAULT_DATA={
 // ═══ PERSISTENT STORAGE — Firebase Firestore (sync temps réel entre appareils) ═══
 const STORAGE_KEY="bf_dash_s77_v1";
 const FS_DOC_REF=firestoreDB.collection("dashboards").doc(STORAGE_KEY);
-let _isRemoteWrite=false; // évite de re-déclencher une sauvegarde quand on reçoit nos propres écritures
 let _liveSyncStarted=false;
 
 function loadDataSync(){try{const s=localStorage.getItem(STORAGE_KEY);if(s)return JSON.parse(s)}catch(e){}return null}
@@ -86,7 +85,6 @@ let _lastPayload="";
 function saveData(){
   const payload=JSON.stringify(DATA);
   try{localStorage.setItem(STORAGE_KEY,payload)}catch(e){}
-  if(_isRemoteWrite){_isRemoteWrite=false;_lastPayload=payload;return} // ne pas ré-écrire ce qu'on vient de recevoir
   if(payload===_lastPayload){updateSaveIndicator("saved");return} // rien n'a changé : pas d'écriture cloud inutile
   if(payload.length>900000)showToast("⚠ Données volumineuses ("+Math.round(payload.length/1024)+" Ko) — pense à purger les imports / historiques");
   updateSaveIndicator("saving");
@@ -96,7 +94,7 @@ function saveData(){
       const p=JSON.stringify(DATA);_lastPayload=p;
       await FS_DOC_REF.set({payload:p,updatedAt:firebase.firestore.FieldValue.serverTimestamp()}).catch(e=>{if(String(e.code).includes("permission-denied"))showToast("🔒 Accès refusé par Firebase : ce compte n'est pas autorisé (voir règles Firestore)");throw e});
       updateSaveIndicator("saved");
-    }catch(e){console.log("Firestore save error:",e);updateSaveIndicator("error")}
+    }catch(e){_lastPayload="";console.log("Firestore save error:",e);updateSaveIndicator("error")}
   },500);
 }
 
@@ -113,11 +111,10 @@ function startLiveSync(){
       if(remote.payload===_lastPayload)return; // c'est notre propre écriture
       const parsed=JSON.parse(remote.payload);
       if(remote.payload===JSON.stringify(DATA))return; // rien de nouveau
-      _lastPayload=remote.payload;
-      _isRemoteWrite=true;
       DATA=parsed;
       hydrateData();
-      try{localStorage.setItem(STORAGE_KEY,JSON.stringify(DATA))}catch(e){}
+      _lastPayload=JSON.stringify(DATA); // déjà dans le cloud : seule une vraie modification sera renvoyée
+      try{localStorage.setItem(STORAGE_KEY,_lastPayload)}catch(e){}
       render();
       updateSaveIndicator("saved");
       showToast("🔄 Mis à jour depuis un autre appareil");
@@ -2334,7 +2331,6 @@ window.sendUrgentAlert=function(title,body){
 // EXPORT EXCEL - Tickets par club/date
 // ══════════════════════════════════════════
 function ticketAge(dateCreated){if(!dateCreated)return 0;return Math.ceil((new Date()-new Date(dateCreated))/(1000*60*60*24))}
-function ticketAgeClass(days){if(days>=60)return"critical";if(days>=30)return"warning";return"ok"}
 function ticketAgeLabel(days){if(days>=60)return"🔴 "+days+"j";if(days>=30)return"🟠 "+days+"j";return days+"j"}
 
 window.exportTicketsExcel=function(clubFilter){
@@ -2380,19 +2376,6 @@ function checkTicketAgeAlerts(){
 // AVIS GOOGLE
 // ══════════════════════════════════════════
 const AVIS_CATEGORIES=["Équipement","Propreté","Accueil","Ambiance","Vestiaires","Machines HS","Climatisation","Sécurité"];
-function analyzeAvisText(text){
-  const t=text.toLowerCase(),tags=[];
-  if(/machine|appareil|tapis|vélo|câble|poulie|équipement|poids/i.test(t))tags.push({label:"Équipement",type:"equip"});
-  if(/propre|sale|ménage|nettoy|poussière|odeur/i.test(t))tags.push({label:"Propreté",type:"proprete"});
-  if(/accueil|staff|personnel|agent|sympa|aimable|désagréable/i.test(t))tags.push({label:"Accueil",type:"accueil"});
-  if(/vestiaire|douche|casier|toilette/i.test(t))tags.push({label:"Vestiaires",type:"equip"});
-  if(/clim|chaud|froid|température|ventilation/i.test(t))tags.push({label:"Climatisation",type:"equip"});
-  if(/cassé|hs|panne|marche pas|hors service|défectueux/i.test(t))tags.push({label:"Machine HS",type:"negatif"});
-  if(/danger|sécurité|blessure|risque/i.test(t))tags.push({label:"Sécurité",type:"negatif"});
-  if(/excellent|super|top|génial|parfait|recommand/i.test(t))tags.push({label:"Positif",type:"positif"});
-  if(/nul|horrible|déçu|scandale|catastroph|fuir|pire/i.test(t))tags.push({label:"Négatif",type:"negatif"});
-  return tags;
-}
 window.addAvisForm=function(club){
   showModal(`<div class="form-title">⭐ Ajouter un avis Google</div>
     <div class="form-group"><label class="form-label">Club</label><select class="form-select" id="fAv_club">${clubOpts(club)}</select></div>

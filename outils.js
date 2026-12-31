@@ -416,21 +416,6 @@ function otSsShifts(headers,rows,semaine){
   });
   return out;
 }
-// Reporte mes shifts Smartsheet dans « Heures de travail » (sans rien effacer)
-function otShiftsVersHeures(shifts){
-  const moi=otMoi();if(!moi)return {ajoutes:0,off:[]};
-  const mien=s=>{const a=otMatchAgent(s.agentTxt);return a?a.id===moi.id:otNorm(s.agentTxt).includes("virama")};
-  if(!DATA.heures)DATA.heures=[];let ajoutes=0;const off=[];
-  shifts.filter(mien).forEach(s=>{
-    let e=DATA.heures.find(h=>h.date===s.date);if(!e){e={date:s.date,slots:[],pause:0,note:""};DATA.heures.push(e)}
-    e.slots=(e.slots||[]).filter(x=>x.debut||x.fin);
-    if(e.slots.some(x=>x.debut===s.debut&&x.fin===s.fin))return;
-    e.slots.push({debut:s.debut,fin:s.fin,club:s.club||"",source:"smartsheet"});ajoutes++;
-    if(/^off$/i.test(String(e.note||"").trim()))off.push(otFr(s.date));
-  });
-  DATA.heures.sort((a,b)=>a.date.localeCompare(b.date));
-  return {ajoutes,off};
-}
 // Format « planning de région » Smartsheet Basic-Fit (colonnes ID, Club, Monday, Mon_date… ; lignes ID_<KP>_E / _R / _OpenShift)
 function otSsRoster(lu,nomFichier){
   const H=lu.headers;if(!H.includes("ID")||!H.includes("Monday")||!H.includes("Mon_date"))return null;
@@ -545,12 +530,6 @@ function otPlanningSS(label,shifts){
 }
 function otMesShiftsSS(){return otTousShiftsSS().filter(x=>!x.vide&&otNorm(x.agent).includes("virama")).sort((a,b)=>(a.date+a.debut).localeCompare(b.date+b.debut))}
 function otTousShiftsSS(){const ag=otAG();return Object.values(ag.planningSS||{}).flat()}
-// Mes shifts (Heures de travail, source Smartsheet) affichés dans le Calendrier
-function otShiftsVersCalendrier(){
-  if(!DATA.calEvents)DATA.calEvents=[];
-  DATA.calEvents=DATA.calEvents.filter(e=>e.source!=="shift");let i=0;
-  (DATA.heures||[]).filter(h=>h.date>=otToday()).forEach(h=>(h.slots||[]).filter(s=>s.source==="smartsheet").forEach(s=>DATA.calEvents.push({id:Date.now()+500+(i++),title:"🧍 Shift "+(s.club?otKP(s.club):""),date:h.date,time:s.debut,description:"Jusqu'à "+s.fin+" (Smartsheet)",type:"rdv",club:s.club||"",alert:false,alertBefore:15,alertPrio:"normale",alertPopup:false,alertWA:false,alertSMS:false,notified:true,source:"shift"})));
-}
 // Conflits : un rendez-vous Outlook pendant un de mes shifts
 function otMin(t){const [h,m]=String(t||"").split(":").map(Number);return h*60+(m||0)}
 function otConflits(){
