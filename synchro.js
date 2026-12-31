@@ -3,9 +3,13 @@
 // ═══════════════════════════════════════════════════════════════════════
 const _egal=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 const _estObjet=x=>!!x&&typeof x==="object"&&!Array.isArray(x);
+// Certains numéros existent en double dans les données : le 2e devient « numéro#2 », etc.
+function fusionIndex(l,cle){
+  const n={};return l.map(x=>{const k=String(x[cle]);n[k]=(n[k]||0)+1;return [n[k]>1?k+"#"+n[k]:k,x]});
+}
 // Champ qui identifie les éléments d'une liste (id, sinon date), ou null si la liste n'en a pas
 function fusionCle(listes){
-  return ["id","date"].find(k=>listes.every(l=>l.every(x=>_estObjet(x)&&x[k]!=null)&&new Set(l.map(x=>String(x[k]))).size===l.length))||null;
+  return ["id","date"].find(k=>listes.every(l=>l.every(x=>_estObjet(x)&&x[k]!=null)))||null;
 }
 // base = dernière version commune, cloud = version de l'autre appareil, moi = version de cet appareil.
 // Un vrai conflit (même champ modifié des deux côtés) garde ma version ; une suppression ne gagne pas sur une modification.
@@ -20,18 +24,17 @@ function fusion3(base,cloud,moi){
   if(Array.isArray(cloud)&&Array.isArray(moi)){
     const b=Array.isArray(base)?base:[],cle=fusionCle([b,cloud,moi]);
     if(!cle)return moi;
-    const M=l=>new Map(l.map(x=>[String(x[cle]),x]));const mb=M(b),mc=M(cloud),mm=M(moi),out=[];
+    const mb=new Map(fusionIndex(b,cle)),mc=new Map(fusionIndex(cloud,cle)),mm=new Map(fusionIndex(moi,cle)),out=[];
     let max=Math.max(0,...[...cloud,...moi].map(x=>Number(x[cle])||0));
     // Les ajouts de l'autre appareil restent en tête si la liste commence par les plus récents
-    const ajouts=cloud.filter(x=>!mb.has(String(x[cle]))&&!mm.has(String(x[cle])));
+    const ajouts=[...mc].filter(([k])=>!mb.has(k)&&!mm.has(k)).map(([,x])=>x);
     const enTete=ajouts.length&&_egal(cloud[0],ajouts[0])&&cloud.length>ajouts.length;
-    moi.forEach(x=>{
-      const k=String(x[cle]);
+    mm.forEach((x,k)=>{
       // Deux éléments différents créés en même temps avec le même numéro : on garde les deux
       if(cle==="id"&&!mb.has(k)&&mc.has(k)&&!_egal(mc.get(k),x)){out.push(mc.get(k));out.push({...x,id:typeof x.id==="number"?++max:x.id+"-2"});return}
       const v=fusion3(mb.get(k),mc.get(k),x);if(v!==undefined)out.push(v);
     });
-    const repris=cloud.filter(x=>{const k=String(x[cle]);return mb.has(k)&&!mm.has(k)&&!_egal(mb.get(k),x)});
+    const repris=[...mc].filter(([k,x])=>mb.has(k)&&!mm.has(k)&&!_egal(mb.get(k),x)).map(([,x])=>x);
     return enTete?[...ajouts,...out,...repris]:[...out,...repris,...ajouts];
   }
   return moi===undefined?cloud:moi;
