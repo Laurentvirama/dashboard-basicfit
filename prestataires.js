@@ -4,6 +4,17 @@
 // prio : 1 = astreinte / à privilégier, 2 = courant, 3 = escalade / direction
 // ═══════════════════════════════════════════════════════════════════════
 const PRESTA_TYPES=[{id:"securite",label:"Sécurité",icon:"🛡",color:"#3B82F6"},{id:"nettoyage",label:"Nettoyage",icon:"🧹",color:"#0D9488"},{id:"interim",label:"Intérim",icon:"👥",color:"#8B5CF6"},{id:"autre",label:"Autre",icon:"🏢",color:"#6B7280"}];
+// Contacts de la société de nettoyage du club, pris dans l'annuaire (astreintes d'abord)
+function prestaClubContacts(c){
+  const s=otNorm((c.cleaning||{}).societe);if(!s)return [];
+  const p=(DATA.prestataires||[]).find(x=>s.includes(otNorm(x.nom)));
+  return p?p.contacts.filter(x=>x.tel||x.email).sort((a,b)=>(a.prio||2)-(b.prio||2)):[];
+}
+function prestaClubHtml(c,col){
+  const ligne=x=>`<div style="font-size:12px;color:#6B7280;margin-top:8px"><strong style="color:#374151">${otEsc(x.nom)}</strong>${x.quand?" · "+otEsc(x.quand):""}</div><div style="display:flex;gap:6px;margin-top:4px;flex-wrap:wrap">${x.tel?`<a href="${prestaTelHref(x.tel)}" class="btn-add" style="font-size:11px;padding:4px 10px;background:${col};text-decoration:none">📞 ${otEsc(x.tel)}</a>`:""}${/^(0|\+33 ?)[67]/.test(x.tel||"")?`<a href="${prestaWa(x.tel)}" target="_blank" class="btn-secondary" style="font-size:11px;padding:4px 10px;text-decoration:none">💬 WA</a>`:""}${x.email?`<a href="mailto:${otEsc(x.email.replace(/ \/ /g,","))}" class="btn-secondary" style="font-size:11px;padding:4px 10px;text-decoration:none">✉ Mail</a>`:""}</div>`;
+  const l=prestaClubContacts(c),urg=l.filter(x=>x.prio===1),autres=l.filter(x=>x.prio!==1);
+  return urg.map(ligne).join("")+(autres.length?`<details style="margin-top:10px"><summary style="cursor:pointer;font-size:12px;color:#6B7280">Autres contacts (${autres.length})</summary>${autres.map(ligne).join("")}</details>`:"");
+}
 let _prestaFilter="";
 function prestaType(id){return PRESTA_TYPES.find(t=>t.id===id)||PRESTA_TYPES[3]}
 function prestaSeed(){if(!DATA.prestataires)DATA.prestataires=[]} // l'annuaire vit uniquement dans la base protégée, jamais dans le code

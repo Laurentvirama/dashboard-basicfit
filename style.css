@@ -347,6 +347,7 @@ body{font-family:'Instrument Sans','DM Sans',system-ui,sans-serif;background:#F8
   .row-sub,.stat-sub,.section-title span{font-size:12px;color:#6B7280}
   .section-title{flex-wrap:wrap}
   .btn-add,.btn-secondary,.btn-success,.btn-danger,.btn-maladie,.btn-at,.btn-move,.sort-btn{min-height:40px;min-width:40px;font-size:13px}
+  a.btn-add,a.btn-secondary{display:inline-flex;align-items:center}
   .data-table{display:block;overflow-x:auto;-webkit-overflow-scrolling:touch}
   .data-table th,.data-table td{padding:10px 12px}
   /* 16 px : iOS ne zoome plus tout seul quand on touche un champ */
