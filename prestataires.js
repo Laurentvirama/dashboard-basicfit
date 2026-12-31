@@ -4,56 +4,9 @@
 // prio : 1 = astreinte / à privilégier, 2 = courant, 3 = escalade / direction
 // ═══════════════════════════════════════════════════════════════════════
 const PRESTA_TYPES=[{id:"securite",label:"Sécurité",icon:"🛡",color:"#3B82F6"},{id:"nettoyage",label:"Nettoyage",icon:"🧹",color:"#0D9488"},{id:"interim",label:"Intérim",icon:"👥",color:"#8B5CF6"},{id:"autre",label:"Autre",icon:"🏢",color:"#6B7280"}];
-const PRESTA_SEED=[
- {nom:"UNES",type:"securite",horaires:"Équipe dédiée Basic-Fit : 08h45–19h00 · Permanence après 19h00",contacts:[
-   
-   
-   
-   
-   
-   
-   ]},
- {nom:"GORON",type:"securite",horaires:"Téléphone : jours ouvrés aux horaires clubs · Mail H24 7j/7",contacts:[
-   
-   
-   
-   ]},
- {nom:"SERIS",type:"securite",horaires:"Service H24 7j/7",contacts:[
-   
-   
-   
-   
-   ]},
- {nom:"SECURITAS",type:"securite",horaires:"7j/7 – 24h/24",contacts:[
-   
-   ]},
- {nom:"ARESS",type:"nettoyage",horaires:"Lun–Ven 08h30–19h00 · Sam 08h30–12h00 — pas d'astreinte planning en dehors",contacts:[
-   
-   
-   
-   
-   
-   
-   
-   ]},
- {nom:"ISOR",type:"nettoyage",horaires:"Astreinte jour 06h–19h / nuit 19h–04h — non couvert 04h–06h · Les 3 adresses mail doivent être mises en copie",contacts:[
-   
-   
-   
-   
-   
-   
-   ]},
- {nom:"SIDE",type:"interim",horaires:"Support : lun–ven 8h–20h, sam 8h–18h · Prénom Nom : lun–ven 9h–12h30 / 14h–18h",contacts:[
-   
-   
-   ]}
-];
 let _prestaFilter="";
 function prestaType(id){return PRESTA_TYPES.find(t=>t.id===id)||PRESTA_TYPES[3]}
-function prestaSeed(){
-  if(!DATA.prestataires){DATA.prestataires=PRESTA_SEED.map((p,i)=>Object.assign({id:i+1,note:""},p,{contacts:p.contacts.map((c,j)=>Object.assign({id:(i+1)*100+j+1},c))}))}
-}
+function prestaSeed(){if(!DATA.prestataires)DATA.prestataires=[]} // l'annuaire vit uniquement dans la base protégée, jamais dans le code
 function prestaTelHref(t){return "tel:"+String(t||"").replace(/[^0-9+]/g,"")}
 function prestaWa(t){let n=String(t||"").replace(/[^0-9+]/g,"");if(n.startsWith("0"))n="33"+n.slice(1);return "https://wa.me/"+n.replace("+","")}
 function renderPrestataires(){

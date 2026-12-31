@@ -1,6 +1,6 @@
 // ═══════════════════════════════════════════════════════════════════════
 // AUDITS CLUBS : calendrier des audits (fin de mois), points à corriger
-// issus des rapports (ex. rapport de RM), rappels le 10 et le 20
+// issus des rapports (ex. rapport du RM), rappels le 10 et le 20
 // ═══════════════════════════════════════════════════════════════════════
 function auditData(){
   if(!DATA.audits)DATA.audits={};
@@ -54,7 +54,7 @@ window.auditAjouterPoint=function(id){
     <div class="form-group"><label class="form-label">Club</label><select class="form-input" id="auClub"><option value="Tous" ${club==="Tous"?"selected":""}>Tous les clubs</option>${clubs.map(c=>`<option value="${auditEsc(c)}" ${c===club?"selected":""}>${auditEsc(auditKP(c))}</option>`).join("")}</select></div>
     <div class="form-group"><label class="form-label">Point à corriger *</label><textarea class="form-input" id="auPoint" rows="3" placeholder="Ex. : affichage des tarifs non à jour à l'accueil">${p?auditEsc(p.point):""}</textarea></div>
     <div class="form-group"><label class="form-label">Catégorie</label><input class="form-input" id="auCat" list="auCats" value="${p?auditEsc(p.categorie||""):""}" placeholder="Hygiène, Sécurité, Accueil, Équipement, Affichage…"><datalist id="auCats"><option>Hygiène</option><option>Sécurité</option><option>Accueil</option><option>Équipement</option><option>Affichage</option><option>Administratif</option></datalist></div>
-    <div class="form-group"><label class="form-label">Source</label><input class="form-input" id="auSrc" value="${p?auditEsc(p.source||""):"Rapport d'audit (RM)"}"></div>
+    <div class="form-group"><label class="form-label">Source</label><input class="form-input" id="auSrc" value="${p?auditEsc(p.source||""):"Rapport d'audit"}"></div>
     <div style="display:flex;gap:10px;flex-wrap:wrap"><div class="form-group" style="flex:1;min-width:140px"><label class="form-label">Date de l'audit</label><input class="form-input" type="date" id="auDate" value="${p?(p.dateAudit||""):""}"></div>
     <div class="form-group" style="flex:1;min-width:140px"><label class="form-label">À corriger avant le</label><input class="form-input" type="date" id="auEch" value="${p?(p.echeance||""):auditFinDeMois()}"></div></div>
     <div class="form-group"><label class="form-label">Priorité</label><select class="form-input" id="auPrio">${["normale","haute","urgent"].map(x=>`<option ${p&&p.priorite===x?"selected":""}>${x}</option>`).join("")}</select></div>
@@ -96,7 +96,7 @@ window.auditAjouterRapport=function(){
   showModal(`<div class="form-title">📄 Rapport d'audit reçu</div>
     <div class="form-group"><label class="form-label">Club</label><select class="form-input" id="arClub"><option value="Tous">Tous les clubs</option>${clubs.map(c=>`<option value="${auditEsc(c)}">${auditEsc(auditKP(c))}</option>`).join("")}</select></div>
     <div style="display:flex;gap:10px;flex-wrap:wrap"><div class="form-group" style="flex:1;min-width:140px"><label class="form-label">Date du rapport</label><input class="form-input" type="date" id="arDate" value="${auditToday()}"></div>
-    <div class="form-group" style="flex:1;min-width:140px"><label class="form-label">Rédigé par</label><input class="form-input" id="arAuteur" value="Prénom Nom"></div></div>
+    <div class="form-group" style="flex:1;min-width:140px"><label class="form-label">Rédigé par</label><input class="form-input" id="arAuteur" value="RM Gallo"></div></div>
     <div class="form-group"><label class="form-label">Résumé</label><textarea class="form-input" id="arResume" rows="3" placeholder="Points principaux du rapport"></textarea></div>
     <div class="form-group"><label class="form-label">Lien (optionnel)</label><input class="form-input" id="arLien" placeholder="https://…"></div>
     <div class="form-actions"><button class="btn-secondary" onclick="closeModal()">Annuler</button><button class="form-submit" onclick="auditEnregistrerRapport()">Enregistrer</button></div>`);

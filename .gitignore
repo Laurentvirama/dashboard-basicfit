@@ -1,3 +1,9 @@
 functions-mcp/node_modules/
 functions/node_modules/
 functions/.env.*
+.env*
+*.json.bak
+dashboard-basicfit-*.json
+*.xlsx
+*.csv
+*.ics

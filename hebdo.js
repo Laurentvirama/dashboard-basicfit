@@ -25,16 +25,19 @@ function hbRender(){
     ${al.length?`<div class="hb-perso" style="padding:10px 20px;font-size:13px;color:#C2410C">À compléter avant d'envoyer (score en baisse ou tickets à relancer, sans action en cours) : ${al.map(x=>otEsc(x.kp)).join(", ")}</div>`:""}</div>
   ${l.map(x=>`<div class="panel" style="margin-bottom:14px"><div class="panel-header"><span class="panel-title">${otEsc(x.kp)}</span></div><div style="padding:10px 20px;font-size:13px;line-height:1.7"><div><strong>Member Happiness :</strong> ${otEsc(x.mh)}</div><div><strong>Tickets :</strong> ${otEsc(x.tickets)}</div><div><strong>Absences :</strong> ${otEsc(x.absents)}</div><div><strong>Actions en cours :</strong> ${x.actions.length?"":"aucune"}</div>${x.actions.length?`<ul style="margin:0 0 0 18px">${x.actions.map(a=>`<li>${otEsc(a)}</li>`).join("")}</ul>`:""}</div></div>`).join("")}`;
 }
+// Prénom tiré de l'adresse prenom.nom@… du destinataire
+function hbBonjour(d){const m=/^([a-zà-ÿ-]+)\./i.exec(d||"");return "Bonjour"+(m?" "+m[1][0].toUpperCase()+m[1].slice(1):"")+","}
+window.hbDest=function(v){DATA.hebdoDest=v.trim();saveData();const c=document.getElementById("hbCorps");c.value=c.value.replace(/^Bonjour[^\n]*/,hbBonjour(DATA.hebdoDest))};
 window.hbMail=function(){
   const s=otFr(absMonday(otToday()));
   showModal(`<div class="form-title">✉ Point hebdo</div>
-    <div class="form-group"><label class="form-label" for="hbDest">Destinataire (gardé pour la prochaine fois)</label><input class="form-input" id="hbDest" type="email" value="${otEsc(DATA.hebdoDest||"")}" onchange="DATA.hebdoDest=this.value.trim();saveData()"></div>
+    <div class="form-group"><label class="form-label" for="hbDestinataire">Destinataire (gardé pour la prochaine fois)</label><input class="form-input" id="hbDestinataire" type="email" value="${otEsc(DATA.hebdoDest||"")}" onchange="window.hbDest(this.value)"></div>
     <div class="form-group"><label class="form-label" for="hbSujet">Objet</label><input class="form-input" id="hbSujet" value="Cluster BFFR03.36 – Point hebdo, semaine du ${s}"></div>
-    <div class="form-group"><label class="form-label" for="hbCorps">Message (relis et ajuste avant d'envoyer)</label><textarea class="form-textarea" id="hbCorps" style="min-height:320px">${otEsc("Bonjour,\n\nVoici le point de la semaine du "+s+" pour mes clubs.\n\n"+hbTexte()+"\n\nJe reste disponible si tu souhaites revoir un point.\n\nLaurent Virama\nCluster Manager")}</textarea></div>
+    <div class="form-group"><label class="form-label" for="hbCorps">Message (relis et ajuste avant d'envoyer)</label><textarea class="form-textarea" id="hbCorps" style="min-height:320px">${otEsc(hbBonjour(DATA.hebdoDest)+"\n\nVoici le point de la semaine du "+s+" pour mes clubs.\n\n"+hbTexte()+"\n\nJe reste disponible si tu souhaites revoir un point.\n\nLaurent Virama\nCluster Manager")}</textarea></div>
     <div class="form-actions" style="flex-wrap:wrap"><button class="form-cancel" onclick="closeModal()">Fermer</button><button class="btn-secondary" onclick="otCopy(document.getElementById('hbSujet').value+'\\n\\n'+document.getElementById('hbCorps').value)">📋 Copier</button><button class="form-submit" onclick="hbEnvoyer()">✉ Ouvrir le mail</button></div>`);
 };
 window.hbEnvoyer=function(){
   const g=id=>document.getElementById(id).value;
-  window.location.href="mailto:"+encodeURIComponent(g("hbDest").trim())+"?subject="+encodeURIComponent(g("hbSujet"))+"&body="+encodeURIComponent(g("hbCorps").replace(/\r?\n/g,"\r\n"));
+  window.location.href="mailto:"+encodeURIComponent(g("hbDestinataire").trim())+"?subject="+encodeURIComponent(g("hbSujet"))+"&body="+encodeURIComponent(g("hbCorps").replace(/\r?\n/g,"\r\n"));
 };
 OUTILS_TABS.hebdo=hbRender;
